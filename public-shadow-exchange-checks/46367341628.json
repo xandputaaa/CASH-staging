@@ -1,0 +1,30 @@
+{
+  "version": "CASH_SHADOW_GITHUB_PUBLIC_EXCHANGE_CHECK_V1",
+  "githubRunId": "46367341628",
+  "originalWitnessSourceSha256": "971e13cb7cbba389b02f91a44a251813e6ae8a0f3be2a3b3f5042e1f72218ea8",
+  "originalWitnessObservedAtRunner": "2026-11-30T06:34:59.908Z",
+  "sourceJournalSecondFetchSha256": "971e13cb7cbba389b02f91a44a251813e6ae8a0f3be2a3b3f5042e1f72218ea8",
+  "status": "PUBLIC_MARKETS_CHECKED",
+  "marketChecksAttempted": 1,
+  "preExpiryPublicExchangeMatches": 1,
+  "comparisonRecords": [
+    {
+      "marketId": "KXBTC15M-26NOV300145-45",
+      "side": "WAIT",
+      "frozenEventHash": "29de8a36056b4763013499b6bc4c7187c546ceb69816262eb43610d763bed4b4",
+      "contractClosesAtMs": 1796021100000,
+      "checkedAtRunner": "2026-11-30T06:35:00.841Z",
+      "state": "MATCHED_ACTIVE_PUBLIC_EXCHANGE_MARKET",
+      "publicFieldsSha256": "16321fdf457128236e1d0a722cbbd33a773f864b0a5542f2ad5734029d28e0cf",
+      "publicStrikeCents": 6003634,
+      "rule": "greater_or_equal",
+      "independentQualification": false
+    }
+  ],
+  "independentQualificationCount": 0,
+  "sourceClockIndependentlyAttested": false,
+  "publishedKalshiBRTIIndependentlyReplicated": false,
+  "fillsVerified": false,
+  "ordersEnabled": false,
+  "note": "Two distinct public systems (CASH source + Kalshi public GET) are compared by GitHub after the source claim is observed. The exchange GET is after the source forecast was frozen, not a verified observation at forecast time. This is neither a certified independent BRTI settlement oracle nor calibrated predictive evidence."
+}
