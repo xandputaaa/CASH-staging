@@ -144,6 +144,46 @@ async function lateScannerChecks(a,b){
  await next.scan();assert.equal(lookups,2);
  console.log('Late scanner respected checkpoint window, separate lane, frozen fee metadata, restart and strike validation');
 }
+const {reconcileLegacyBackup}=require('../research-journal-v2-reconcile');
+function backup(stream,lines,active=true){
+ const bytes=Buffer.from(lines.length?lines.join('\n')+'\n':'');
+ return {stream,bytes,active,expectedSha256:createHash('sha256').update(bytes).digest('hex')};
+}
+async function reconciliationChecks(a){
+ const streams=['btc15:early:scanner1','btc15:late:scanner1'];
+ const sources=[];
+ for(const stream of streams){
+  const {rows}=await a.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 ORDER BY sequence',[stream]);
+  assert.equal(rows.length,2);
+  sources.push(backup(stream,rows.map(r=>r.original_event)));
+ }
+ const exact=await reconcileLegacyBackup({client:a,sources,pageSize:1});
+ assert.equal(exact.state,'SUPPLIED_SOURCES_MATCH');
+ assert.equal(exact.writesPerformed,0);
+ assert.equal(exact.activationAuthorized,false);
+ assert.deepEqual(exact.sources.map(s=>[s.matchedEvents,s.missingEvents,s.pendingForecasts]),[[2,0,0],[2,0,0]]);
+ // Byte-equivalent JSON is not an exact original record. Hash still validates
+ // because event hashing uses JSON.stringify, but backup bytes must be preserved.
+ const early=sources[0].bytes.toString('utf8').trimEnd().split('\n');
+ await assert.rejects(reconcileLegacyBackup({client:a,sources:[
+  backup(streams[0],[' '+early[0],early[1]]),sources[1]]}),/differs from original backup/);
+ // A valid, additional completed source has not yet been copied.
+ const p=frozen(99),q=resolved(p);
+ const first={sequence:1,type:'FORECAST',recordedAt:iso(now),payload:p,previousHash:'GENESIS'};
+ const freeze={...first,hash:digest(first)};
+ const last={sequence:2,type:'OUTCOME',recordedAt:iso(now+360000),payload:q,previousHash:freeze.hash};
+ const outcome={...last,hash:digest(last)};
+ const absent=backup('btc15:early:archive99',[JSON.stringify(freeze),JSON.stringify(outcome)],false);
+ const partial=await reconcileLegacyBackup({client:a,sources:[...sources,absent]});
+ assert.equal(partial.state,'IMPORT_REQUIRED');
+ assert.equal(partial.sources[2].missingEvents,2);
+ await assert.rejects(reconcileLegacyBackup({client:a,sources:[
+  ...sources,backup('btc15:early:duplicate',early,false)]}),/Duplicate frozen market/);
+ await assert.rejects(reconcileLegacyBackup({client:a,sources:[sources[0],{...sources[1],expectedSha256:'0'.repeat(64)}]}),/Backup digest mismatch/);
+ const stillExact=await reconcileLegacyBackup({client:a,sources});
+ assert.deepEqual(stillExact,exact);
+ console.log('Read-only legacy reconciliation preserved exact original bytes and rejected missing, duplicate, and modified backups');
+}
 async function main(){
  if(process.env.CASH_DISPOSABLE_DB_TEST!=='1'||process.env.PGDATABASE!=='journal_test'||process.env.PGHOST!=='localhost')throw Error('Disposable test database required');
  const a=new Client(),b=new Client();
@@ -166,6 +206,7 @@ async function main(){
  console.log('Concurrent append, rollback, cross-session uniqueness and byte preservation passed');
  await scannerChecks(a,b);
  await lateScannerChecks(a,b);
+ await reconciliationChecks(a);
  await runtimeChecks(a,b);
  }finally{await Promise.allSettled([a.end(),b.end()]);}
 }
