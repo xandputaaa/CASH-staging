@@ -232,6 +232,49 @@ async function importRehearsalChecks(a){
  await assert.rejects(rehearseLegacyImport({client:{connectionParameters:{host:'example.invalid',database:'journal_test'},query:()=>{throw Error('Must not query remote')}},sources:all}),/Disposable local connection/);
  console.log('Atomic disposable import preserved exact prefix and bytes, rolled back interruption, and safely retried');
 }
+const {createDualResearchService}=require('../research-journal-v2-dual-service');
+async function dualServiceChecks(a,b){
+ const sources=[];
+ for(const [stream,active] of [['btc15:early:scanner1',true],['btc15:late:scanner1',true],['btc15:early:import100',false],['btc15:early:import101',false]]){
+  const {rows}=await a.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 ORDER BY sequence',[stream]);
+  assert.equal(rows.length,2);
+  sources.push(backup(stream,rows.map(r=>r.original_event),active));
+ }
+ let time=now,reads=0;
+ const id='KXBTC15M-DUAL-000001';
+ const quotes={query:async()=>{reads++;return {venue:'Kalshi',marketId:id,status:'live',
+  fetchedAt:iso(time),endTime:iso(now+180000),openTime:iso(now-300000),
+  targetPrice:85000,targetSource:'KALSHI_FLOOR_STRIKE',strikeType:'greater_or_equal',
+  tieGoesToYes:true,contractRuleStatus:'BRTI_60S_RULE_TEXT_PRESENT',yesAsk:.55,noAsk:.46}}};
+ const spot={update:async()=>{
+  const history=Array.from({length:25},(_,i)=>({time:iso(time-(24-i)*15000),price:85500+i,source:'Kraken BTC/USD'}));
+  return {status:'live',source:'Kraken BTC/USD',price:history.at(-1).price,fetchedAt:iso(time),history};
+ }};
+ const results={lookup:async({marketId})=>{assert.equal(marketId,id);return resolved({marketId}).evidence}};
+ const opts={earlyClient:a,lateClient:b,sources,quotes,spot,results,clock:()=>time,pageSize:1};
+ await assert.rejects(createDualResearchService({...opts,lateClient:a}),/Two dedicated/);
+ await assert.rejects(createDualResearchService({...opts,sources:sources.slice(0,2)}),/Unexpected destination stream/);
+ await assert.rejects(createDualResearchService({...opts,sources:[...sources,completedArchive(102)]}),/Migration incomplete/);
+ assert.equal(reads,0);
+ const service=await createDualResearchService(opts);
+ assert.equal(reads,0); // construction must not scan or schedule.
+ const before=service.snapshot();
+ assert.equal(before.early.forecasts,1);
+ assert.equal(before.late.forecasts,1);
+ assert.equal(before.activationAuthorized,false);
+ const scan=service.scan();assert.equal(service.scan(),scan);
+ assert.deepEqual(await scan,{early:{created:1,resolved:0,recordedWait:0},late:{created:1,resolved:0,recordedWait:0}});
+ assert.equal(service.snapshot().early.pending,1);
+ assert.equal(service.snapshot().late.pending,1);
+ time=now+360000;
+ assert.deepEqual(await service.scan(),{early:{created:0,resolved:1,recordedWait:0},late:{created:0,resolved:1,recordedWait:0}});
+ assert.equal(service.snapshot().early.pending,0);
+ assert.equal(service.snapshot().late.pending,0);
+ assert.equal(service.snapshot().realMoneyAuthorized,false);
+ assert.equal(service.snapshot().independentQualification,0);
+ await assert.rejects(createDualResearchService(opts),/beyond backup/);
+ console.log('Dual-lane startup audit refused incomplete backups and ran both frozen models without replacing legacy history');
+}
 async function main(){
  if(process.env.CASH_DISPOSABLE_DB_TEST!=='1'||process.env.PGDATABASE!=='journal_test'||process.env.PGHOST!=='localhost')throw Error('Disposable test database required');
  const a=new Client(),b=new Client();
@@ -256,6 +299,7 @@ async function main(){
  await lateScannerChecks(a,b);
  await reconciliationChecks(a);
  await importRehearsalChecks(a);
+ await dualServiceChecks(a,b);
  await runtimeChecks(a,b);
  }finally{await Promise.allSettled([a.end(),b.end()]);}
 }
