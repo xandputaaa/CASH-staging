@@ -33,7 +33,7 @@ function verifyProspectiveForecast(p,duplicate=false){
       p.model!==NAME||!['UNVALIDATED_PROXY_MODEL','UNVALIDATED_BRTI_MODEL'].includes(p.validation)||
       !['YES','NO',null].includes(p.side)||p.realMoneyAuthorized!==false||
       p.calibratedProbability!==null||p.expectedValue!==null||
-      !Number.isFinite(Date.parse(p.at))||Date.parse(p.endTime)-Date.parse(p.at)<90000||
+      !Number.isFinite(Date.parse(p.at))||!Number.isFinite(Date.parse(p.endTime))||Date.parse(p.endTime)-Date.parse(p.at)<90000||
       Date.parse(p.endTime)-Date.parse(p.at)>780000||
       !Array.isArray(p.sampleWindow)||digest(p.sampleWindow)!==p.sampleWindowSha256)
      throw Error('Prospective saved forecast invalid');
