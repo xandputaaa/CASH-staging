@@ -52,12 +52,7 @@ function prepareSources(sources){
  }
  return prepared;
 }
-async function reconcileLegacyBackup({client,sources,pageSize=128}={}){
- if(typeof client?.query!=='function'||!Number.isInteger(pageSize)||pageSize<1||pageSize>1024)
-  throw Error('Dedicated client and bounded page size required');
- const prepared=prepareSources(sources);
- await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
- try{
+async function comparePrepared(client,prepared,pageSize){
   // Reject unexpected streams in these two lanes; never silently ignore other histories.
   const known=prepared.map(x=>x.inventory.stream);
   const unexpected=await client.query(
@@ -88,6 +83,15 @@ async function reconcileLegacyBackup({client,sources,pageSize=128}={}){
     pendingForecasts:inv.forecasts-inv.outcomes,
     state:sequence===inv.eventCount?'EXACT_MATCH':sequence===0?'EMPTY_DESTINATION':'EXACT_PREFIX'});
   }
+ return reports;
+}
+async function reconcileLegacyBackup({client,sources,pageSize=128}={}){
+ if(typeof client?.query!=='function'||!Number.isInteger(pageSize)||pageSize<1||pageSize>1024)
+  throw Error('Dedicated client and bounded page size required');
+ const prepared=prepareSources(sources);
+ await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+ try{
+  const reports=await comparePrepared(client,prepared,pageSize);
   await client.query('COMMIT');
   return {version:'CASH_JOURNAL_V2_READ_ONLY_RECONCILIATION_V1',
    state:reports.every(x=>x.state==='EXACT_MATCH')?'SUPPLIED_SOURCES_MATCH':'IMPORT_REQUIRED',
@@ -98,4 +102,4 @@ async function reconcileLegacyBackup({client,sources,pageSize=128}={}){
   throw error;
  }
 }
-module.exports={reconcileLegacyBackup};
+module.exports={reconcileLegacyBackup,prepareSources,comparePrepared};
