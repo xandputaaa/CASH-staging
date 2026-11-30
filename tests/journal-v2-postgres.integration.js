@@ -184,6 +184,54 @@ async function reconciliationChecks(a){
  assert.deepEqual(stillExact,exact);
  console.log('Read-only legacy reconciliation preserved exact original bytes and rejected missing, duplicate, and modified backups');
 }
+const {rehearseLegacyImport}=require('../research-journal-v2-import-rehearsal');
+const {validateEarlyEvent}=require('../research-journal-v2-early-bounded');
+function completedArchive(n){
+ const p=frozen(n),q=resolved(p);
+ const first={sequence:1,type:'FORECAST',recordedAt:iso(now),payload:p,previousHash:'GENESIS'};
+ const freeze={...first,hash:digest(first)};
+ const last={sequence:2,type:'OUTCOME',recordedAt:iso(now+360000),payload:q,previousHash:freeze.hash};
+ const outcome={...last,hash:digest(last)};
+ return backup('btc15:early:import'+n,[' '+JSON.stringify(freeze),JSON.stringify(outcome)],false);
+}
+async function importRehearsalChecks(a){
+ const sources=[];
+ for(const stream of ['btc15:early:scanner1','btc15:late:scanner1']){
+  const {rows}=await a.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 ORDER BY sequence',[stream]);
+  sources.push(backup(stream,rows.map(r=>r.original_event)));
+ }
+ const archive1=completedArchive(100),archive2=completedArchive(101);
+ const all=[...sources,archive1,archive2];
+ // An exact, previously imported prefix must not be rewritten.
+ await append(a,archive1.stream,archive1.bytes.toString('utf8').split('\n')[0],validateEarlyEvent);
+ const before=await reconcileLegacyBackup({client:a,sources:all});
+ assert.deepEqual(before.sources.map(x=>x.missingEvents),[0,0,1,2]);
+ let inserts=0;
+ const fault={connectionParameters:a.connectionParameters,query:async(sql,args)=>{
+  if(sql.startsWith('INSERT INTO')&&++inserts===2)throw Error('Synthetic interruption');
+  return a.query(sql,args);
+ }};
+ await assert.rejects(rehearseLegacyImport({client:fault,sources:all,pageSize:1}),/Synthetic interruption/);
+ assert.equal(inserts,2);
+ assert.deepEqual(await reconcileLegacyBackup({client:a,sources:all}),before);
+ const result=await rehearseLegacyImport({client:a,sources:all,pageSize:1});
+ assert.equal(result.state,'DISPOSABLE_IMPORT_REHEARSED');
+ assert.equal(result.inserted,3);
+ assert.equal(result.activationAuthorized,false);
+ assert.equal(result.qualificationCredit,0);
+ for(const source of all){
+  const {rows}=await a.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 ORDER BY sequence',[source.stream]);
+  assert.equal(rows.map(r=>r.original_event).join('\n')+'\n',source.bytes.toString('utf8'));
+ }
+ assert.equal((await rehearseLegacyImport({client:a,sources:all})).inserted,0);
+ const exact=await reconcileLegacyBackup({client:a,sources:all});
+ assert.equal(exact.state,'SUPPLIED_SOURCES_MATCH');
+ const altered=backup(archive1.stream,archive1.bytes.toString('utf8').trimEnd().split('\n').map(x=>x.trim()),false);
+ await assert.rejects(rehearseLegacyImport({client:a,sources:[...sources,altered,archive2]}),/differs from original backup/);
+ assert.deepEqual(await reconcileLegacyBackup({client:a,sources:all}),exact);
+ await assert.rejects(rehearseLegacyImport({client:{connectionParameters:{host:'example.invalid',database:'journal_test'},query:()=>{throw Error('Must not query remote')}},sources:all}),/Disposable local connection/);
+ console.log('Atomic disposable import preserved exact prefix and bytes, rolled back interruption, and safely retried');
+}
 async function main(){
  if(process.env.CASH_DISPOSABLE_DB_TEST!=='1'||process.env.PGDATABASE!=='journal_test'||process.env.PGHOST!=='localhost')throw Error('Disposable test database required');
  const a=new Client(),b=new Client();
@@ -207,6 +255,7 @@ async function main(){
  await scannerChecks(a,b);
  await lateScannerChecks(a,b);
  await reconciliationChecks(a);
+ await importRehearsalChecks(a);
  await runtimeChecks(a,b);
  }finally{await Promise.allSettled([a.end(),b.end()]);}
 }
