@@ -8,9 +8,11 @@ async function rehearseLegacyImport({client,sources,pageSize=128}={}){
   throw Error('Disposable journal_test database required');
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>1024)throw Error('Invalid import page size');
  const prepared=prepareSources(sources);
- const identity=await client.query('SELECT current_database() AS database_name, inet_server_addr()::text AS server_address');
- if(identity.rows.length!==1||identity.rows[0].database_name!=='journal_test'||
-    !['127.0.0.1','::1'].includes(identity.rows[0].server_address))
+ // Docker-published PostgreSQL can report a bridge address even for a local client.
+ if(!['localhost','127.0.0.1','::1'].includes(client.connectionParameters?.host)||
+    client.connectionParameters?.database!=='journal_test')throw Error('Disposable local connection required');
+ const identity=await client.query('SELECT current_database() AS database_name');
+ if(identity.rows.length!==1||identity.rows[0].database_name!=='journal_test')
   throw Error('Disposable local database identity required');
  await client.query('BEGIN');
  try{
