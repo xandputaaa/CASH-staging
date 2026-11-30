@@ -30,8 +30,7 @@ function verifyLateEventSemantics(e,r=null){
   throw Error('Late replay event identity invalid');
  const p=e.payload;
  if(e.type==='FORECAST'){
-   if(r)throw Error('Late replay duplicate forecast');
-   if(!keys(p,freezeKeys)||p.model!==MODEL||
+   if(r||!keys(p,freezeKeys)||p.model!==MODEL||
      !MARKET.test(p.marketId||'')||
      !['YES','NO',null].includes(p.side)||
      !['SINGLE_EXCHANGE_PROXY','OFFICIAL_BRTI_LIVE'].includes(p.sourceType)||
