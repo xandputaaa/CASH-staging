@@ -1,7 +1,27 @@
 'use strict';
 // Live source-backed CASH dashboard: no synthetic prices, no orders.
+// CASH PULSE: descriptive, causal time-weighted trend ribbon. No forecast or signal generation.
+function cashPulseTrend(points, gapMs=115000){
+ const result=[];let previous=null,fast=0,slow=0;
+ for(const p of points){
+  if(!Number.isFinite(p?.t)||!Number.isFinite(p?.v)||p.v<=0)continue;
+  if(previous&&p.t<=previous.t)continue;
+  const dt=previous?p.t-previous.t:Infinity;
+  if(dt>gapMs){fast=slow=p.v;result.push({t:p.t,fast,slow,tone:'neutral',breakBefore:true});}
+  else{
+   fast+=(p.v-fast)*(-Math.expm1(-dt/60000));
+   slow+=(p.v-slow)*(-Math.expm1(-dt/180000));
+   const delta=fast-slow, deadband=slow*.00005;
+   result.push({t:p.t,fast,slow,tone:delta>deadband?'up':delta< -deadband?'down':'neutral',breakBefore:false});
+  }
+  previous=p;
+ }
+ return result;
+}
+if(typeof module==='object'&&module.exports)module.exports={cashPulseTrend};
 (function(){
  'use strict';
+ if(typeof document==='undefined')return;
  const shell=document.getElementById('cashV3');
  if(!shell||!document.body)return;
  const el=id=>document.getElementById(id);
@@ -10,6 +30,67 @@
  const set=(id,value)=>{const node=el(id);if(node)node.textContent=value};
  let page='market',chartType='btc',range='15m',data=null,lastSuccess=0,latestMarketEnd=0,
   receivedAt=0,seriesShown=[],geometry=null,requestId=0;
+ let pulseEnabled=true;
+ const svgNS='http://www.w3.org/2000/svg';
+ const pulseLayer=document.createElementNS(svgNS,'g');
+ pulseLayer.setAttribute('aria-hidden','true');
+ pulseLayer.setAttribute('pointer-events','none');
+ const pulseLine=el('v3Line');
+ pulseLine.parentNode.insertBefore(pulseLayer,pulseLine);
+ const pulseControls=document.createElement('div');
+ pulseControls.className='v3-row';
+ pulseControls.style.cssText='margin:10px 0;flex-wrap:wrap;gap:8px';
+ const pulseButton=document.createElement('button');
+ pulseButton.type='button';pulseButton.textContent='GODMODE · PULSE';
+ pulseButton.setAttribute('aria-pressed','true');
+ pulseButton.style.cssText='font-size:11px;min-height:38px;padding:8px 12px;border-radius:999px';
+ const pulseNote=document.createElement('span');
+ pulseNote.className='v3-micro';pulseNote.textContent='Observed momentum only';
+ pulseControls.append(pulseButton,pulseNote);
+ el('v3Graph').before(pulseControls);
+ pulseButton.addEventListener('click',()=>{
+  pulseEnabled=!pulseEnabled;
+  pulseButton.setAttribute('aria-pressed',String(pulseEnabled));
+  renderChart();
+ });
+ function pulsePath(d,stroke,fill='none',width=1,opacity=1,dash=''){
+  const path=document.createElementNS(svgNS,'path');
+  for(const [k,v] of Object.entries({d,stroke,fill,'stroke-width':width,opacity,'stroke-dasharray':dash}))path.setAttribute(k,String(v));
+  pulseLayer.appendChild(path);
+  return path;
+ }
+ function renderPulse(points,x,y,threshold,isBTC,entry,low,high,end){
+  if(!pulseEnabled){pulseNote.textContent='Overlay off';return}
+  if(!isBTC){pulseNote.textContent='PULSE available on BTC spot';return}
+  if(entry?.status!=='LIVE'||data?.spot?.status!=='live'||end-points.at(-1).t>22000){
+   pulseNote.textContent='PULSE paused · source stale or historical';return;
+  }
+  const rows=cashPulseTrend(points,threshold);
+  const colors={up:'#37ed96',down:'#ff526c',neutral:'#a0a7b2'};
+  const xy=(p,v)=>x(p).toFixed(2)+' '+y({v}).toFixed(2);
+  for(let i=1;i<rows.length;i++){
+   const a=rows[i-1],b=rows[i];
+   if(b.breakBefore)continue;
+   const color=colors[b.tone];
+   const edge='M'+xy(a,a.fast)+' L'+xy(b,b.fast);
+   pulsePath(edge,color,'none',13,.10);
+   pulsePath('M'+xy(a,a.fast)+' L'+xy(b,b.fast)+' L'+xy(b,b.slow)+' L'+xy(a,a.slow)+' Z','none',color,0,.28);
+   pulsePath(edge,color,'none',2,.90);
+   pulsePath('M'+xy(a,a.slow)+' L'+xy(b,b.slow),color,'none',1,.50);
+  }
+  const q=data?.quote,age=end-Date.parse(q?.fetchedAt);
+  if(q?.status==='LIVE'&&q.targetVerified===true&&Number.isFinite(q.targetPrice)&&
+   age>=0&&age<=15000&&Date.parse(q.endTime)>end&&q.targetPrice>=low&&q.targetPrice<=high){
+   const level=y({v:q.targetPrice});
+   pulsePath('M40 '+level+' H860','#d4d7dc','none',1,.65,'6 5');
+   const label=document.createElementNS(svgNS,'text');
+   label.setAttribute('x','42');label.setAttribute('y',String(Math.max(14,level-6)));
+   label.setAttribute('fill','#d4d7dc');label.setAttribute('font-size','12');
+   label.textContent='BRTI target (reference only)';pulseLayer.appendChild(label);
+  }
+  const last=rows.at(-1);
+  pulseNote.textContent='Observed momentum · '+(last?.tone==='up'?'RISING':last?.tone==='down'?'FALLING':'NEUTRAL')+' · not a forecast';
+ }
  // Retain existing tools and event handlers, but move them into collapsible
  // secondary screens so the initial viewport never becomes a 20-panel wall.
  const primary=el('cashManualCalls'),target=el('v3PositionInput');
@@ -140,6 +221,7 @@
 
  const reason=x=>String(x||'').replaceAll('_',' ').toLowerCase();
  function unavailable(message){
+  pulseLayer.replaceChildren();pulseNote.textContent='PULSE paused · source unavailable';
   el('v3Connection').classList.remove('live');
   set('v3Connection','● STALE / OFFLINE');
   set('v3Call','WAIT');el('v3Call').dataset.kind='wait';
@@ -223,6 +305,7 @@
     p.t>=start&&p.t<=end&&p.v>0).sort((a,b)=>a.t-b.t);
   seriesShown=points;geometry=null;
   const line=el('v3Line'),area=el('v3Area'),dot=el('v3Dot'),state=el('v3GraphState');
+  pulseLayer.replaceChildren();pulseNote.textContent=pulseEnabled?'PULSE awaiting observations':'Overlay off';
   line.setAttribute('d','');area.setAttribute('d','');
   dot.setAttribute('r','0');el('v3Cross').setAttribute('d','');
   const livePrice=isBTC?data?.spot?.price:
@@ -262,6 +345,7 @@
    ' 272 L'+seg.map(xy).join(' L')+' L'+x(seg.at(-1)).toFixed(2)+' 272 Z').join(' '));
   const latest=points.at(-1);
   dot.setAttribute('cx',x(latest));dot.setAttribute('cy',y(latest));dot.setAttribute('r','6');
+  renderPulse(points,x,y,threshold,isBTC,entry,low,high,end);
   geometry={x,y};const delta=latest.v-points[0].v;
   const tone=Math.abs(delta)<(isBTC?.1:.002)?'neutral':delta>0?'up':'down';
   shell.dataset.tone=tone;
@@ -318,7 +402,7 @@
   }
  },1000);
  document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){requestId++;set('v3Connection','● PAUSED / HIDDEN');}
+  if(document.hidden){requestId++;pulseLayer.replaceChildren();pulseNote.textContent='PULSE paused · hidden tab';set('v3Connection','● PAUSED / HIDDEN');}
   else refresh();
  });
 })();
