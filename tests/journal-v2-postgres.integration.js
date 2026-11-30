@@ -97,6 +97,53 @@ async function scannerChecks(a,b){
  await afterRestart.scan();assert.equal(lookups,1);
  console.log('Early scanner preserved original freeze, blocked duplicate, and settled after restart');
 }
+const {createLateJournalScanner}=require('../research-journal-v2-late-scanner');
+async function lateScannerChecks(a,b){
+ let time=now-60000;const clock=()=>time,stream='btc15:late:scanner1';
+ const id='KXBTC15M-SCANNER-000001'; // same contract as early lane, separate frozen model.
+ let lookups=0,wrongStrike=true;
+ const quotes={query:async()=>({venue:'Kalshi',marketId:id,status:'live',
+  fetchedAt:iso(time),endTime:iso(now+180000),openTime:iso(now-300000),
+  targetPrice:85000,targetSource:'KALSHI_FLOOR_STRIKE',strikeType:'greater_or_equal',
+  tieGoesToYes:true,contractRuleStatus:'BRTI_60S_RULE_TEXT_PRESENT',yesAsk:.55,noAsk:.46})};
+ const spot={update:async()=>{
+  const history=Array.from({length:25},(_,i)=>({time:iso(time-(24-i)*15000),price:85500+i,source:'Kraken BTC/USD'}));
+  return {status:'live',source:'Kraken BTC/USD',price:history.at(-1).price,fetchedAt:iso(time),history};
+ }};
+ const results={lookup:async({marketId})=>{lookups++;assert.equal(marketId,id);
+  const evidence=resolved({marketId}).evidence;
+  if(wrongStrike){evidence.evidenceSnapshot.floor_strike=85100;evidence.evidenceSha256=digest(evidence.evidenceSnapshot)}
+  return evidence;
+ }};
+ const feeFeed={query:async()=>({state:'SERIES_METADATA_LIVE',feeType:'quadratic',feeMultiplier:1,refreshedAt:iso(time)})};
+ const journal=await createJournalRuntime({client:a,stream,clock,pageSize:1});
+ const scanner=createLateJournalScanner({journal,quotes,spot,results,feeFeed,clock});
+ assert.deepEqual(await scanner.scan(),{created:0,resolved:0,recordedWait:0});
+ assert.equal(scanner.snapshot().lastReason,'BEFORE_LATE_CHECKPOINT');
+ time=now;
+ assert.deepEqual(await scanner.scan(),{created:1,resolved:0,recordedWait:0});
+ const original=(await journal.pendingPage()).forecasts[0];
+ assert.equal(original.payload.leadMs,180000);
+ assert.equal(original.payload.feeScheduleAtFreeze.multiplier,1);
+ assert.deepEqual(original.payload.publicAskAtFreeze,{YES:.55,NO:.46});
+ assert.equal(Object.hasOwn(original.payload,'sampleWindow'),false);
+ assert.equal(lookups,0);
+ assert.deepEqual(await scanner.scan(),{created:0,resolved:0,recordedWait:0});
+ const restored=await createJournalRuntime({client:b,stream,pageSize:1,clock});
+ const next=createLateJournalScanner({journal:restored,quotes,spot,results,feeFeed,clock});
+ time=now+360000;
+ assert.deepEqual(await next.scan(),{created:0,resolved:0,recordedWait:0});
+ assert.equal(next.snapshot().pending,1);
+ wrongStrike=false;
+ assert.deepEqual(await next.scan(),{created:0,resolved:1,recordedWait:0});
+ assert.equal(next.snapshot().pending,0);
+ assert.equal(next.snapshot().outcomes,1);
+ assert.equal(next.snapshot().canExecuteOrders,false);
+ const saved=(await b.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 AND sequence=1',[stream])).rows[0].original_event;
+ assert.deepEqual(JSON.parse(saved),original);
+ await next.scan();assert.equal(lookups,2);
+ console.log('Late scanner respected checkpoint window, separate lane, frozen fee metadata, restart and strike validation');
+}
 async function main(){
  if(process.env.CASH_DISPOSABLE_DB_TEST!=='1'||process.env.PGDATABASE!=='journal_test'||process.env.PGHOST!=='localhost')throw Error('Disposable test database required');
  const a=new Client(),b=new Client();
@@ -118,6 +165,7 @@ async function main(){
  assert.equal(rows[1].original_event,outcome);
  console.log('Concurrent append, rollback, cross-session uniqueness and byte preservation passed');
  await scannerChecks(a,b);
+ await lateScannerChecks(a,b);
  await runtimeChecks(a,b);
  }finally{await Promise.allSettled([a.end(),b.end()]);}
 }
