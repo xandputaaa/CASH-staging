@@ -85,7 +85,7 @@ async function createJournalRuntime({client,stream,pageSize=256,clock=()=>Date.n
    return event;
   });
  }
- return {mode:'POSTGRES_JOURNAL_UNVERIFIED',get head(){return journal.head},
+ return {mode:'POSTGRES_JOURNAL_UNVERIFIED',lane,get head(){return journal.head},
   get blocked(){return blocked||journal.blocked},
   hasForecast,pendingPage,record};
 }
