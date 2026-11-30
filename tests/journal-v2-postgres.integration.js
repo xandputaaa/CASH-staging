@@ -58,6 +58,45 @@ async function runtimeChecks(a,b){
  await assert.rejects(journal.record('FORECAST',frozen(4)),/reconcile/);
  console.log('Runtime capture, original bytes, bounded cursor, settlement, restart, cross-stream identity and stale head passed');
 }
+const {createEarlyJournalScanner}=require('../research-journal-v2-early-scanner');
+async function scannerChecks(a,b){
+ let time=now;const clock=()=>time,stream='btc15:early:scanner1';
+ const id='KXBTC15M-SCANNER-000001';
+ let lookups=0,spotReads=0;
+ const quotes={query:async()=>({venue:'Kalshi',marketId:id,status:'live',
+  fetchedAt:iso(time),endTime:iso(now+300000),openTime:iso(now-300000),
+  targetPrice:85000,targetSource:'KALSHI_FLOOR_STRIKE',strikeType:'greater_or_equal',
+  tieGoesToYes:true,contractRuleStatus:'BRTI_60S_RULE_TEXT_PRESENT',yesAsk:.55,noAsk:.46})};
+ const spot={update:async()=>{spotReads++;
+  const history=Array.from({length:25},(_,i)=>({time:iso(time-(24-i)*15000),price:85500+i,source:'Kraken BTC/USD'}));
+  return {status:'live',source:'Kraken BTC/USD',price:history.at(-1).price,fetchedAt:iso(time),history};
+ }};
+ const results={lookup:async({marketId})=>{lookups++;assert.equal(marketId,id);
+  return resolved({marketId}).evidence;
+ }};
+ const journal=await createJournalRuntime({client:a,stream,clock,pageSize:1});
+ const scanner=createEarlyJournalScanner({journal,quotes,spot,results,clock,settlementReadsPerScan:1});
+ const one=scanner.scan();assert.equal(scanner.scan(),one);
+ assert.deepEqual(await one,{created:1,resolved:0,recordedWait:0});
+ assert.equal(scanner.snapshot().pending,1);
+ assert.equal(lookups,0);
+ assert.deepEqual(await scanner.scan(),{created:0,resolved:0,recordedWait:0});
+ assert.equal(spotReads,1);
+ const before=(await journal.pendingPage()).forecasts[0];
+ const restored=await createJournalRuntime({client:b,stream,clock,pageSize:1});
+ const afterRestart=createEarlyJournalScanner({journal:restored,quotes,spot,results,clock});
+ time=now+360000;
+ assert.deepEqual(await afterRestart.scan(),{created:0,resolved:1,recordedWait:0});
+ assert.equal(afterRestart.snapshot().forecasts,1);
+ assert.equal(afterRestart.snapshot().outcomes,1);
+ assert.equal(afterRestart.snapshot().pending,0);
+ assert.equal(afterRestart.snapshot().realMoneyAuthorized,false);
+ assert.equal(lookups,1);
+ const original=(await b.query('SELECT original_event FROM cash_research_events_v2 WHERE stream=$1 AND sequence=1',[stream])).rows[0].original_event;
+ assert.deepEqual(JSON.parse(original),before);
+ await afterRestart.scan();assert.equal(lookups,1);
+ console.log('Early scanner preserved original freeze, blocked duplicate, and settled after restart');
+}
 async function main(){
  if(process.env.CASH_DISPOSABLE_DB_TEST!=='1'||process.env.PGDATABASE!=='journal_test'||process.env.PGHOST!=='localhost')throw Error('Disposable test database required');
  const a=new Client(),b=new Client();
@@ -78,6 +117,7 @@ async function main(){
  assert.equal(rows[0].original_event,first);
  assert.equal(rows[1].original_event,outcome);
  console.log('Concurrent append, rollback, cross-session uniqueness and byte preservation passed');
+ await scannerChecks(a,b);
  await runtimeChecks(a,b);
  }finally{await Promise.allSettled([a.end(),b.end()]);}
 }
