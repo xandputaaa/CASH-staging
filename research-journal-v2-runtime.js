@@ -78,8 +78,18 @@ async function createJournalRuntime({client,stream,pageSize=256,clock=()=>Date.n
   const copy=JSON.parse(JSON.stringify(payload));
   return exclusive(async()=>{
    const head=journal.head;
-   const body=early?{sequence:head.sequence+1,type,recordedAt:new Date(clock()).toISOString(),payload:copy,previousHash:head.headHash}:
-    {sequence:head.sequence+1,recordedAt:new Date(clock()).toISOString(),type,payload:copy,previousHash:head.headHash};
+   // Check the actual local append clock as well as the payload's freeze time.
+   // This applies only to new runtime writes, not imported historical bytes.
+   // It is not an independent timestamp witness or a DB commit-time guarantee.
+   const recordedMs=clock();
+   if(!Number.isFinite(recordedMs))throw Error('Invalid journal append clock');
+   if(type==='FORECAST'){
+    const frozenMs=Date.parse(copy.at),endMs=Date.parse(copy.endTime);
+    if(!Number.isFinite(frozenMs)||!Number.isFinite(endMs)||recordedMs<frozenMs||recordedMs>=endMs)
+     throw Error('Forecast append outside pre-expiry freeze window');
+   }
+   const body=early?{sequence:head.sequence+1,type,recordedAt:new Date(recordedMs).toISOString(),payload:copy,previousHash:head.headHash}:
+    {sequence:head.sequence+1,recordedAt:new Date(recordedMs).toISOString(),type,payload:copy,previousHash:head.headHash};
    const event={...body,hash:sha(body)};
    await journal.append(event);
    return event;
