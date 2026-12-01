@@ -94,7 +94,12 @@
   $('lpSync').disabled=checking||!pending;
   $('lpSync').textContent=checking?'Checking official results…':'Check official results';
  }
- function selectStake(n){if(![2,5,10].includes(n))return;stake=n;save();render()}
+ function selectStake(n){
+  if(busy||checking||![2,5,10].includes(n))return;
+  try{persistSnapshot({version:1,balance,stake:n,seq,entries})}
+  catch{message('Stake change blocked: paper storage requires review.');return}
+  stake=n;render();
+ }
  function validId(venue,id,slug){
   return venue==='Kalshi'?/^KXBTC15M-[A-Za-z0-9-]{6,70}$/.test(id):
    /^0x[0-9a-fA-F]{64}$/.test(id)&&/^btc-updown-5m-\d{9,12}$/.test(slug);
@@ -141,7 +146,12 @@
   const waiting=entries.filter(e=>e.status==='PENDING'&&Date.parse(e.endTime)<=Date.now()).slice(0,6);
   if(!waiting.length){message('No expired pending contracts to verify yet. Open positions remain pending.');return}
   checking=true;render();let verified=0;
-  for(const e of waiting){
+  // Stage results off the live wallet. Failed persistence must not credit
+  // a payout or mark an entry settled in memory.
+  const staged=entries.map(e=>({...e}));let stagedBalance=balance;
+  for(const original of waiting){
+   const e=staged.find(item=>item.id===original.id);
+   if(!e||e.status!=='PENDING')continue;
    try{
     const qs=new URLSearchParams({venue:e.venue,marketId:e.marketId});
     if(e.venue==='Polymarket')qs.set('slug',e.slug);
@@ -150,18 +160,25 @@
       ||outcome.confirmationCount!==2||!(/^[0-9a-f]{64}$/).test(outcome.evidenceSha256||'')
       ||!outcome.evidenceSnapshot||!outcome.evidenceSourceUrl)continue;
     if(![e.venue==='Kalshi'?'YES':'UP',e.venue==='Kalshi'?'NO':'DOWN','VOID'].includes(outcome.winner))continue;
+    const settledAt=outcome.settledAt||outcome.checkedAt;
+    const settledMs=Date.parse(settledAt);
+    if(!Number.isFinite(settledMs)||settledMs<Date.parse(e.endTime)||settledMs>Date.now())continue;
     e.status=outcome.winner==='VOID'?'VOID':outcome.winner===e.side?'WON':'LOST';
     e.payout=e.status==='VOID'?e.stake:e.status==='WON'?e.units:0;
-    e.net=e.payout-e.stake;e.settledAt=outcome.settledAt||outcome.checkedAt;
+    e.net=e.payout-e.stake;e.settledAt=settledAt;
     e.resultSource=outcome.source;
     e.resultEvidence={confirmationCount:2,firstObservedAt:outcome.firstObservedAt,
       evidenceSha256:outcome.evidenceSha256,evidenceSourceUrl:outcome.evidenceSourceUrl,
       evidenceSnapshot:outcome.evidenceSnapshot};
-    balance+=e.payout;verified++;
+    stagedBalance+=e.payout;verified++;
    }catch{} // Never infer a win/loss from the clock, spot price, or missing data.
   }
-  checking=false;const persisted=save();render();
-  if(!persisted)return;
+  if(verified){
+   try{persistSnapshot({version:1,balance:stagedBalance,stake,seq,entries:staged})}
+   catch{checking=false;render();message('Settlement not saved: paper journal storage conflict or unavailable. Reload and recheck official results.');return}
+   entries=staged;balance=stagedBalance;
+  }
+  checking=false;render();
   message(verified?verified+' paper outcome(s) matched two public finalized result checks. Earnings exclude fees and slippage.':'No two-check confirmed market results yet; pending positions were not changed.');
  }
  function exportJournal(){
