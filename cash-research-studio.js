@@ -23,6 +23,9 @@ function evaluateStudio({rows,rule,windowStart,windowEnd,asOf,stage='DEVELOPMENT
   if(!row||!REGIMES.slice(1).includes(row.regime))throw Error('Invalid source regime');
   const original=row.calls?.[config.model];
   if(!original)return {...row,calls:{}};
+  if(!['YES','NO','WAIT'].includes(original.side)||original.frozenAt!==row.at||
+   typeof original.forecastSha256!=='string'||!/^[a-f0-9]{64}$/.test(original.forecastSha256))
+   throw Error('Malformed original frozen call');
   const side=config.regime==='ANY'||row.regime===config.regime?original.side:'WAIT';
   return {...row,calls:{STUDIO_RULE:{...original,side,
    forecastSha256:fingerprint({rule:strategy,original:original.forecastSha256,side})}}};
@@ -55,5 +58,20 @@ function evaluateStudio({rows,rule,windowStart,windowEnd,asOf,stage='DEVELOPMENT
  return {version:'CASH_STUDIO_DEV_V1',stage:'DEVELOPMENT',rule:config,base,stressed,critique:{status,reason,proposedRule,
   requiresHumanReview:true,automaticRevision:false,holdoutConsumed:false},memoryEvents:ledger.export(),
   independentEvidenceVerified:false,automaticPromotion:false,realOrdersEnabled:false};
+}
+// Explicit offline CLI reads the separate Arena ledger and emits a JSON
+// report plus replayable Memory events to stdout. It never rewrites source data.
+if(require.main===module){
+ try{
+  const [directory,model,regime,windowStart,windowEnd]=process.argv.slice(2);
+  if(process.argv.length!==7)throw Error('Usage: node cash-research-studio.js DIRECTORY MODEL REGIME START_ISO END_ISO');
+  const {openArenaJournal}=require('./cash-arena-journal');
+  const now=new Date().toISOString(),start=Date.parse(windowStart),end=Date.parse(windowEnd);
+  const rows=[...openArenaJournal(directory).read().records.values()]
+   .filter(({forecast:f})=>Date.parse(f.at)>=start&&Date.parse(f.endTime)<end)
+   .map(({forecast:f,outcome:o})=>({...f,winner:o&&Date.parse(o.checkedAt)<=Date.parse(now)?o.winner:null,
+    settledAt:o?.checkedAt||null,outcomeSha256:o?.evidenceSha256||null}));
+  console.log(JSON.stringify(evaluateStudio({rows,rule:{model,regime},windowStart,windowEnd,asOf:now}),null,2));
+ }catch(e){console.error('Studio blocked: '+e.message);process.exitCode=1}
 }
 module.exports={validateStudioRule,evaluateStudio,REGIMES};
