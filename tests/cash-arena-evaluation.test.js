@@ -37,3 +37,8 @@ test('empty common cohort never claims accuracy or positive return',()=>{
  assert.equal(out.commonCohort,0);assert.ok(out.results.every(x=>x.accuracy===null&&x.coverage===null&&x.returnOnCost===null));
  assert.equal(out.realOrdersEnabled,false);
 });
+
+test('distinct contracts with overlapping fifteen-minute windows are rejected',()=>{
+ const a=row(1,'YES','YES'),b=row(2,'NO','NO',{endTime:iso(2100000),settledAt:iso(2101000),at:iso(1800000),quoteAt:iso(1799000),feeAt:iso(1798000),calls:{MOM:{side:'NO',frozenAt:iso(1800000),forecastSha256:hash}}});
+ assert.throws(()=>compareFrozen(config([a,b])),/Overlapping BTC15/);
+});
