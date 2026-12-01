@@ -45,6 +45,7 @@ const {createKalshiFeeFeed}=require('./kalshi-fees');
 const {requestPaperCost}=require('./cash-paper-cost-preview');
 const {assessCognition}=require('./cash-cognition');
 const {buildBriefing}=require('./cash-briefing');
+const {requestStudio}=require('./cash-studio-api');
 const {createDiagnostics}=require('./diagnostics');
 const {createProspectiveMonitor}=require('./prospective-monitor');
 const {createLateCheckpointMonitor}=require('./late-checkpoint-monitor');
@@ -441,6 +442,12 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&req.url==='/cash-research-briefing-ui.js'){
     res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
     res.end(fs.readFileSync(path.join(__dirname,'cash-research-briefing-ui.js')));return;
+  }
+  if(req.method==='GET'&&(req.url==='/api/studio-report'||req.url?.startsWith('/api/studio-report?'))){
+    const result=requestStudio({url:req.url,directory:process.env.CASH_ARENA_READ_DIR,
+      legacyDirectories:[process.env.CASH_AUDIT_DIR,process.env.CASH_ARCHIVE_DIR]});
+    res.writeHead(result.status,{'Content-Type':'application/json; charset=utf-8'});
+    res.end(JSON.stringify(result.body));return;
   }
   if(req.method==='GET'&&req.url==='/api/research-briefing'){
     let briefing;
