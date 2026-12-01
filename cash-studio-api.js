@@ -3,7 +3,7 @@
 // configures a dedicated Arena directory. No path accepted from HTTP clients.
 const {evaluateStudio,validateStudioRule}=require('./cash-research-studio');
 const {openArenaJournal}=require('./cash-arena-journal');
-const path=require('node:path');
+const path=require('node:path'),fs=require('node:fs');
 const utc=x=>typeof x==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{3})?Z$/.test(x)&&Number.isFinite(Date.parse(x));
 function requestStudio({url,directory,legacyDirectories=[],clock=()=>Date.now(),open=openArenaJournal}={}){
  const failure=(status,reason)=>({status,body:{status:'UNAVAILABLE',reason,realOrdersEnabled:false,report:null}});
@@ -24,6 +24,14 @@ function requestStudio({url,directory,legacyDirectories=[],clock=()=>Date.now(),
     Date.parse(windowEnd)-Date.parse(windowStart)>7*86400000)throw Error('Invalid window');
  }catch{return failure(400,'INVALID_STUDIO_REQUEST')}
  try{
+  const resolved=fs.realpathSync(directory);
+  // Reject aliases and nested directories on legacy research volumes.
+  for(const legacy of legacyDirectories.filter(Boolean)){
+   const prior=fs.realpathSync(legacy);
+   const relation=path.relative(prior,resolved);
+   if(relation===''||(!relation.startsWith('..'+path.sep)&&relation!=='..'&&!path.isAbsolute(relation)))
+    return failure(503,'ARENA_DIRECTORY_NOT_ISOLATED');
+  }
   const rows=[...open(directory).read().records.values()]
    .filter(({forecast:f})=>Date.parse(f.at)>=Date.parse(windowStart)&&Date.parse(f.endTime)<Date.parse(windowEnd))
    .map(({forecast:f,outcome:o})=>({...f,winner:o&&Date.parse(o.checkedAt)<=now?o.winner:null,settledAt:o?.checkedAt||null,outcomeSha256:o?.evidenceSha256||null}));
