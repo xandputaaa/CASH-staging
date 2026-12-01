@@ -37,7 +37,7 @@ test('insufficient or malformed original evidence is not a qualified result',()=
 });
 const now=t+1000;
 function cognition(){return {name:'CASH_COGNITIVE_CORE_V1',generatedAt:iso(1000),tradingAllowed:false,automaticOrdersEnabled:false,
- inputs:{feeds:{Spot:'LIVE',Kalshi:'STALE'},evaluationRecords:8,overdueOutcomes:2,storage:'VOLATILE_SERVER_SESSION',auditCapacity:'AVAILABLE',collection:'DEGRADED'}}}
+ attention:[],inputs:{feeds:{Spot:'LIVE',Kalshi:'STALE'},evaluationRecords:8,overdueOutcomes:2,storage:'VOLATILE_SERVER_SESSION',auditCapacity:'AVAILABLE',collection:'DEGRADED'}}}
 test('briefing answers from cached diagnostics with source timestamp and no execution',()=>{
  const b=buildBriefing(cognition(),now);
  assert.equal(b.status,'CACHED_DIAGNOSTICS');assert.match(answerTopic(b,'research').answer,/8 internally scored/);
@@ -50,4 +50,9 @@ test('briefing does not invent evidence for stale, future, missing or forged cog
   const b=buildBriefing(x,now);assert.equal(b.status,'UNAVAILABLE');assert.equal(b.source.observedAt,null);
   assert.equal(b.facts.research,'Experimental evaluation unavailable.');assert.equal(b.realOrdersEnabled,false);
  }
+});
+
+test('unavailable evaluation is not displayed as zero scored records',()=>{
+ const b=buildBriefing({...cognition(),attention:[{id:'EVALUATION_UNKNOWN'}]},now);
+ assert.equal(b.facts.research,'Experimental evaluation unavailable.');
 });
