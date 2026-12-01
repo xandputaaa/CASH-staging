@@ -1,8 +1,9 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const source=fs.readFileSync('live-paper.js','utf8');
+const guardianSource=fs.readFileSync('cash-paper-guardian.js','utf8');
 const ticker='KXBTC15M-26NOV160930-00',polyId='0x'+'a'.repeat(64);
-function app({shared=new Map(),venueStatus='live'}={}){
+function app({shared=new Map(),venueStatus='live',loadGuardian=true}={}){
  const now={ms:Date.now()},elements=new Map(),calls=[];
  const document={hidden:false,getElementById(id){
   if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',disabled:false,className:''});
@@ -16,6 +17,7 @@ function app({shared=new Map(),venueStatus='live'}={}){
  const fetch=async url=>{calls.push(url);const venue=url.includes('Polymarket')?'Polymarket':'Kalshi';const value=url.startsWith('/api/result?')?{...result,marketId:venue==='Kalshi'?ticker:polyId,venue,checkedAt:new Date(now.ms).toISOString()}:quote(venue);return {ok:true,json:async()=>value}};
  class MockFileReader{readAsText(file){this.result=file.content;this.onload?.()}};
  const window={},ctx=vm.createContext({window,document,localStorage,fetch,Date:FakeDate,FileReader:MockFileReader,AbortController,setTimeout,clearTimeout,setInterval:()=>0,confirm:()=>true,URLSearchParams,encodeURIComponent});
+ if(loadGuardian)vm.runInContext(guardianSource,ctx);
  vm.runInContext(source,ctx);
  return {run:x=>vm.runInContext(x,ctx),get:id=>document.getElementById(id),now,calls,shared,setResult:x=>{
   result=x?.status==='verified'?{
@@ -143,4 +145,18 @@ test('confirmed paper journal exports retain public evidence fingerprint and bot
  assert.match(saved.entries[0].resultEvidence.evidenceSourceUrl,/kalshi/);
  const second=app({shared:a.shared});
  assert.equal(second.get('lpBalance').textContent,saved.balance.toLocaleString('en-US',{style:'currency',currency:'USD'}));
+});
+
+test('missing Guardian dependency fails closed without cash deduction',async()=>{
+ const a=app({loadGuardian:false});await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ assert.equal(a.get('lpBalance').textContent,'$100.00');
+ assert.match(a.get('lpMessage').textContent,/risk checks unavailable/);
+ assert.equal(a.shared.has('cash-live-paper-v1'),false);
+});
+test('Guardian blocks opposite-side entry against an existing pending contract',async()=>{
+ const a=app();await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ await a.run("window.CASHLivePaper.place('Kalshi','NO')");
+ assert.equal(a.get('lpBalance').textContent,'$95.00');
+ assert.match(a.get('lpMessage').textContent,/SAME_CONTRACT_ALREADY_PENDING/);
+ assert.equal(JSON.parse(a.shared.get('cash-live-paper-v1')).entries.length,1);
 });
