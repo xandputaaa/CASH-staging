@@ -55,7 +55,7 @@ function compareFrozen({rows,models,windowStart,windowEnd,asOf,slippageCents=1,f
  cohort.sort((a,b)=>a.expiry-b.expiry||a.marketId.localeCompare(b.marketId));
  // No overlapping settlement windows in this simple one-contract path.
  // The caller must also verify embargo and dataset provenance independently.
- for(let i=1;i<cohort.length;i++)if(cohort[i].expiry===cohort[i-1].expiry)throw Error('Duplicate settlement window');
+ for(let i=1;i<cohort.length;i++)if(cohort[i].expiry-cohort[i-1].expiry<900000)throw Error('Overlapping BTC15 contract windows');
  const results=names.map(model=>{
   let hits=0,misses=0,wait=0,spent=0,net=0,peak=0,drawdown=0;
   for(const row of cohort){
