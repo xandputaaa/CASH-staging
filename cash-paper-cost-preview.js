@@ -41,4 +41,26 @@ function previewPaperCost({quote,fees,side,stake,balance,now=Date.now()}={}){
   note:'Series fee illustration; no quote depth or fill confirmed. Void fee treatment unknown.'
  }};
 }
-module.exports={previewPaperCost};
+// Read-only request adapter. The balance is explicitly a hypothetical
+// client-supplied amount, not an authenticated account balance.
+async function requestPaperCost({url,quoteFeed,feeFeed,clock=()=>Date.now()}={}){
+ const unavailable=(status,reason)=>({status,body:{mode:'PAPER_ONLY',status:'UNAVAILABLE',reason,realOrdersEnabled:false,preview:null}});
+ if(typeof url!=='string'||url.length>512)return unavailable(400,'INVALID_PREVIEW_REQUEST');
+ let params;
+ try{const parsed=new URL(url,'http://localhost');if(parsed.pathname!=='/api/paper-cost-preview')return unavailable(400,'INVALID_PREVIEW_REQUEST');params=parsed.searchParams}
+ catch{return unavailable(400,'INVALID_PREVIEW_REQUEST')}
+ const names=['marketId','side','stake','paperBalance'];
+ if([...params.keys()].length!==names.length||!names.every(k=>params.getAll(k).length===1))return unavailable(400,'INVALID_PREVIEW_REQUEST');
+ const marketId=params.get('marketId'),side=params.get('side'),stake=params.get('stake'),raw=params.get('paperBalance');
+ if(!MARKET.test(marketId||'')||!['YES','NO'].includes(side)||!['2','5','10'].includes(stake)||
+ !/^(?:0|[1-9][0-9]{0,4})(?:\\.[0-9]{1,4})?$/.test(raw||'')||Number(raw)>10000)return unavailable(400,'INVALID_PREVIEW_REQUEST');
+ try{
+  const [quote,fees]=await Promise.all([quoteFeed(),feeFeed()]);
+  // Never roll a request over to the next contract while fetching.
+  if(quote?.marketId!==marketId)return unavailable(409,'CONTRACT_CHANGED');
+  const body=previewPaperCost({quote,fees,side,stake:Number(stake),balance:Number(raw),now:clock()});
+  if(body.preview)body.preview.balanceSource='HYPOTHETICAL_CLIENT_INPUT';
+  return {status:200,body};
+ }catch{return unavailable(503,'SOURCE_UNAVAILABLE')}
+}
+module.exports={previewPaperCost,requestPaperCost};
