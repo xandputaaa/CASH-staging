@@ -42,3 +42,14 @@ test('distinct contracts with overlapping fifteen-minute windows are rejected',(
  const a=row(1,'YES','YES'),b=row(2,'NO','NO',{endTime:iso(2100000),settledAt:iso(2101000),at:iso(1800000),quoteAt:iso(1799000),feeAt:iso(1798000),calls:{MOM:{side:'NO',frozenAt:iso(1800000),forecastSha256:hash}}});
  assert.throws(()=>compareFrozen(config([a,b])),/Overlapping BTC15/);
 });
+
+test('Arena pairs candidate and price baseline on the same chronological checkpoints',()=>{
+ const rows=Array.from({length:64},(_,i)=>row(i,'NO',i%2?'YES':'NO'));
+ const result=compareFrozen({...config(rows),windowEnd:iso(65*900000),asOf:iso(66*900000)});
+ assert.equal(result.commonCohort,64);
+ const m=result.results[0],price=result.results.find(x=>x.model==='BASELINE_PRICE');
+ assert.equal(m.uncertaintyVsPrice.status,'EXPLORATORY_RESAMPLE');
+ assert.ok(Math.abs(m.uncertaintyVsPrice.meanDeltaUsd-(m.estimatedNetUsd-price.estimatedNetUsd)/64)<1e-12);
+ assert.equal(price.uncertaintyVsPrice.meanDeltaUsd,0);
+ assert.equal(compareFrozen(config([row(1,'YES','YES')])).results[0].uncertaintyVsPrice.status,'UNAVAILABLE');
+});
