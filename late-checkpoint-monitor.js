@@ -19,6 +19,60 @@ const MIN_LEAD_MS=150000,MAX_LEAD_MS=210000,MAX_RECORDS=160;
 const sha=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const iso=ms=>new Date(ms).toISOString();
 const ID=/^KXBTC15M-[A-Za-z0-9-]{6,70}$/;
+function buildLateForecast(p,quote,seriesFees){
+ const marketId=p.marketId;
+  return {
+   marketId,model:NAME,referenceModel:p.model,
+   sourceType:p.indexSourceType,indexSourceType:p.indexSourceType,
+   at:p.at,endTime:p.endTime,leadMs:p.leadMs,side:p.side,
+   // Immutable Kalshi public strike; never a licensed live BRTI value.
+   officialStrikeAtFreeze:p.targetPrice,strikeTypeAtFreeze:quote.strikeType,
+   inputCommitment:p.inputSha256,sampleCommitment:p.sampleWindowSha256,
+   // All asks are public; they are NOT order fills. Frozen with forecast
+   // so future prices and revised fees can never be backfilled.
+   publicAskAtFreeze:{YES:p.observedAsks.YES,NO:p.observedAsks.NO},
+   publicAskQuoteFetchedAt:p.quoteFetchedAt,
+   feeScheduleAtFreeze:seriesFees?.state==='SERIES_METADATA_LIVE'&&
+    ['quadratic','quadratic_with_maker_fees'].includes(seriesFees.feeType)&&
+    Number.isFinite(seriesFees.feeMultiplier)&&seriesFees.feeMultiplier>=0?
+    {source:'KALSHI_PUBLIC_SERIES_API',feeType:seriesFees.feeType,
+     multiplier:seriesFees.feeMultiplier,refreshedAt:seriesFees.refreshedAt}:null,
+   validation:'UNVALIDATED_LATE_CHECKPOINT',realMoneyAuthorized:false,
+   calibratedProbability:null,expectedValue:null
+  };
+}
+function buildLateOutcome(r,x){
+    if(x?.status!=='verified'){return {reason:'OFFICIAL_RESULT_NOT_YET_VERIFIED'}}
+    if(!hasVerifiedEvidence(x,{venue:'Kalshi',marketId:r.marketId,
+       endTime:r.endTime,targetPriceAtCapture:null})){
+     return {reason:'OFFICIAL_EVIDENCE_REJECTED'};
+    }
+    // A settled label alone is insufficient: verify its published
+    // numerical payout rule AND the exact strike frozen before close.
+    // Without this, an altered strike could be scored as an easy 'hit'.
+    const numeric=checkKalshiSettlement(x.evidenceSnapshot);
+    if(x.winner!=='VOID'&&numeric.state!=='NUMERIC_MATCH'){
+     return {reason:'OFFICIAL_NUMERIC_RULE_UNCONFIRMED'};
+    }
+    if(x.winner!=='VOID'&&
+       (!Number.isFinite(r.officialStrikeAtFreeze)||
+        numeric.strikeCents!==Math.round(r.officialStrikeAtFreeze*100)||
+        r.strikeTypeAtFreeze!=='greater_or_equal')){
+     return {reason:'FROZEN_STRIKE_CHANGED_OR_MISSING'};
+    }
+    const payload={
+     marketId:r.marketId,winner:x.winner,checkedAt:x.checkedAt,
+     firstObservedAt:x.firstObservedAt,evidenceSha256:x.evidenceSha256,
+     evidenceSourceUrl:x.evidenceSourceUrl,confirmationCount:2,
+     numericRuleStatus:numeric.state,
+     // The exchange PUBLIC settlement evidence is included for
+     // independently reproducible source checks for public-proxy research.
+     // Keep licensed live-index cohort's settlement data commitment-only.
+     ...(r.sourceType!=='OFFICIAL_BRTI_LIVE'?
+       {evidenceSnapshot:x.evidenceSnapshot}: {})
+    };
+ return {payload,reason:'OFFICIAL_RESULT_ACCEPTED'};
+}
 function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null,clock=()=>Date.now(),
  maxRecords=MAX_RECORDS,store=null}={}){
  if(!quotes||!spot||!results)throw Error('Late checkpoint requires three read-only sources');
@@ -65,13 +119,13 @@ function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null
   replayedForecasts=replay.forecasts;
  }
 
- function append(type,payload){
+ async function append(type,payload){
   const body={sequence:events.length+1,recordedAt:iso(clock()),type,payload,previousHash:headHash};
   const e={...body,hash:sha(body)};
-  if(store)store.append(e);
+  if(store)await store.append(e);
   events.push(e);headHash=e.hash;return e;
  }
- function stage(quote,source,seriesFees){
+ async function stage(quote,source,seriesFees){
   const now=clock(),marketId=quote?.marketId,expires=Date.parse(quote?.endTime);
   const lead=expires-now;
   if(!ID.test(marketId||'')){lastReason='NO_ELIGIBLE_KALSHI_MARKET';return}
@@ -96,26 +150,8 @@ function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null
   }
   // Keep only commitments and a source class; no licensed index prices,
   // samples, Kalshi private records, executable prices, or account identifiers.
-  const captured={
-   marketId,model:NAME,referenceModel:p.model,
-   sourceType:p.indexSourceType,indexSourceType:p.indexSourceType,
-   at:p.at,endTime:p.endTime,leadMs:p.leadMs,side:p.side,
-   // Immutable Kalshi public strike; never a licensed live BRTI value.
-   officialStrikeAtFreeze:p.targetPrice,strikeTypeAtFreeze:quote.strikeType,
-   inputCommitment:p.inputSha256,sampleCommitment:p.sampleWindowSha256,
-   // All asks are public; they are NOT order fills. Frozen with forecast
-   // so future prices and revised fees can never be backfilled.
-   publicAskAtFreeze:{YES:p.observedAsks.YES,NO:p.observedAsks.NO},
-   publicAskQuoteFetchedAt:p.quoteFetchedAt,
-   feeScheduleAtFreeze:seriesFees?.state==='SERIES_METADATA_LIVE'&&
-    ['quadratic','quadratic_with_maker_fees'].includes(seriesFees.feeType)&&
-    Number.isFinite(seriesFees.feeMultiplier)&&seriesFees.feeMultiplier>=0?
-    {source:'KALSHI_PUBLIC_SERIES_API',feeType:seriesFees.feeType,
-     multiplier:seriesFees.feeMultiplier,refreshedAt:seriesFees.refreshedAt}:null,
-   validation:'UNVALIDATED_LATE_CHECKPOINT',realMoneyAuthorized:false,
-   calibratedProbability:null,expectedValue:null
-  };
-  append('FORECAST',captured);
+  const captured=buildLateForecast(p,quote,seriesFees);
+  await append('FORECAST',captured);
   records.push({...captured,status:'PENDING',winner:null,
    outcomeCheckedAt:null,outcomeReason:'NOT_YET_CHECKED',outcomeAttempts:0});
   seen.add(marketId);lastReason=captured.side?'FROZEN_DIRECTION':'FROZEN_WAIT';
@@ -131,36 +167,10 @@ function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null
     const x=await results.lookup({venue:'Kalshi',marketId:r.marketId,slug:null});
     r.outcomeAttempts++;
     r.outcomeCheckedAt=iso(clock());
-    if(x?.status!=='verified'){r.outcomeReason='OFFICIAL_RESULT_NOT_YET_VERIFIED';continue}
-    if(!hasVerifiedEvidence(x,{venue:'Kalshi',marketId:r.marketId,
-       endTime:r.endTime,targetPriceAtCapture:null})){
-     r.outcomeReason='OFFICIAL_EVIDENCE_REJECTED';continue;
-    }
-    // A settled label alone is insufficient: verify its published
-    // numerical payout rule AND the exact strike frozen before close.
-    // Without this, an altered strike could be scored as an easy 'hit'.
-    const numeric=checkKalshiSettlement(x.evidenceSnapshot);
-    if(x.winner!=='VOID'&&numeric.state!=='NUMERIC_MATCH'){
-     r.outcomeReason='OFFICIAL_NUMERIC_RULE_UNCONFIRMED';continue;
-    }
-    if(x.winner!=='VOID'&&
-       (!Number.isFinite(r.officialStrikeAtFreeze)||
-        numeric.strikeCents!==Math.round(r.officialStrikeAtFreeze*100)||
-        r.strikeTypeAtFreeze!=='greater_or_equal')){
-     r.outcomeReason='FROZEN_STRIKE_CHANGED_OR_MISSING';continue;
-    }
-    const p={
-     marketId:r.marketId,winner:x.winner,checkedAt:x.checkedAt,
-     firstObservedAt:x.firstObservedAt,evidenceSha256:x.evidenceSha256,
-     evidenceSourceUrl:x.evidenceSourceUrl,confirmationCount:2,
-     numericRuleStatus:numeric.state,
-     // The exchange PUBLIC settlement evidence is included for
-     // independently reproducible source checks for public-proxy research.
-     // Keep licensed live-index cohort's settlement data commitment-only.
-     ...(r.sourceType!=='OFFICIAL_BRTI_LIVE'?
-       {evidenceSnapshot:x.evidenceSnapshot}: {})
-    };
-    append('OUTCOME',p);
+    const decision=buildLateOutcome(r,x);
+    if(!decision.payload){r.outcomeReason=decision.reason;continue}
+    const p=decision.payload;
+    await append('OUTCOME',p);
     r.winner=x.winner;r.status=x.winner==='VOID'?'VOID':r.side===null?
      'WAIT_RESOLVED':r.side===x.winner?'HIT':'MISS';
     r.outcomeReason='OFFICIAL_RESULT_ACCEPTED';
@@ -179,7 +189,7 @@ function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null
      feeFeed?.query?feeFeed.query().catch(()=>null):Promise.resolve(null)
     ]);
     const useBrti=brti?.forecastingEnabled?.()===true;
-    stage(quote,useBrti?brti.internal():reference,seriesFees);
+    await stage(quote,useBrti?brti.internal():reference,seriesFees);
     countStageReason(lastReason);
    }catch{failures++;lastReason='SOURCE_OR_COLLECTION_ERROR';countStageReason(lastReason)}
    await settle();
@@ -231,4 +241,4 @@ function createLateCheckpointMonitor({quotes,spot,results,brti=null,feeFeed=null
  }
  return {scan,snapshot,exportSession};
 }
-module.exports={createLateCheckpointMonitor,NAME,MIN_LEAD_MS,MAX_LEAD_MS};
+module.exports={createLateCheckpointMonitor,buildLateForecast,buildLateOutcome,NAME,MIN_LEAD_MS,MAX_LEAD_MS};

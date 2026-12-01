@@ -42,6 +42,7 @@ const cashV3Js=fs.readFileSync('cash-v3.js');
 const manualCallsScript=fs.readFileSync('manual-calls-ui.js');
 const manualAssistScript=fs.readFileSync('manual-assist-ui.js');
 const {createKalshiFeeFeed}=require('./kalshi-fees');
+const {requestPaperCost}=require('./cash-paper-cost-preview');
 const {assessCognition}=require('./cash-cognition');
 const {createDiagnostics}=require('./diagnostics');
 const {createProspectiveMonitor}=require('./prospective-monitor');
@@ -414,6 +415,11 @@ const server=http.createServer(async(req,res)=>{
       res.end(JSON.stringify({mode:'MANUAL_INFORMATION_ONLY',status:'BLOCKED',blockers:['FEED_UNAVAILABLE'],realOrdersEnabled:false,executionAuthorized:false}));
     }return;
   }
+  if(req.method==='GET'&&(req.url==='/api/paper-cost-preview'||req.url?.startsWith('/api/paper-cost-preview?'))){
+    const result=await requestPaperCost({url:req.url,quoteFeed:()=>venueFeeds.query('Kalshi'),feeFeed:()=>kalshiFeeFeed.query()});
+    res.writeHead(result.status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+    res.end(JSON.stringify(result.body));return;
+  }
   if(req.method==='GET'&&req.url==='/api/kalshi15'){
     try{
       const [quote,fees]=await Promise.all([venueFeeds.query('Kalshi'),kalshiFeeFeed.query()]);
@@ -426,6 +432,10 @@ const server=http.createServer(async(req,res)=>{
        displayState:'NO_CALL',realTradingAuthorized:false,automaticOrdersEnabled:false,
        independentForecastValidation:0}));
     }return;
+  }
+  if(req.method==='GET'&&req.url==='/live-intelligence.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+    res.end(fs.readFileSync(path.join(__dirname,'live-intelligence.js')));return;
   }
   if(req.method==='GET'&&req.url==='/api/cognition'){
     try{
@@ -472,6 +482,9 @@ const server=http.createServer(async(req,res)=>{
     res.setHeader('Content-Disposition','attachment; filename="CASH-shadow-session-not-verified.json"');
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
     res.end(JSON.stringify(shadow.exportSession(),null,2));return;
+  }
+  if(req.method==='GET'&&req.url==='/cash-paper-guardian.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,'cash-paper-guardian.js')));return;
   }
   if(req.method==='GET'&&req.url==='/live-paper.js'){
     res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(livePaperScript);return;
