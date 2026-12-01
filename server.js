@@ -44,6 +44,7 @@ const manualAssistScript=fs.readFileSync('manual-assist-ui.js');
 const {createKalshiFeeFeed}=require('./kalshi-fees');
 const {requestPaperCost}=require('./cash-paper-cost-preview');
 const {assessCognition}=require('./cash-cognition');
+const {buildBriefing}=require('./cash-briefing');
 const {createDiagnostics}=require('./diagnostics');
 const {createProspectiveMonitor}=require('./prospective-monitor');
 const {createLateCheckpointMonitor}=require('./late-checkpoint-monitor');
@@ -436,6 +437,20 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&req.url==='/live-intelligence.js'){
     res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
     res.end(fs.readFileSync(path.join(__dirname,'live-intelligence.js')));return;
+  }
+  if(req.method==='GET'&&req.url==='/cash-research-briefing-ui.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+    res.end(fs.readFileSync(path.join(__dirname,'cash-research-briefing-ui.js')));return;
+  }
+  if(req.method==='GET'&&req.url==='/api/research-briefing'){
+    let briefing;
+    try{
+      const diagnostics=createDiagnostics({spot:feed.view(),kalshi:venueFeeds.view('Kalshi'),
+        polymarket:venueFeeds.view('Polymarket'),shadow:shadow.snapshot()});
+      briefing=buildBriefing(assessCognition({diagnostics,evaluation:shadow.evaluation()}));
+    }catch{briefing=buildBriefing(null)}
+    res.writeHead(briefing.status==='UNAVAILABLE'?503:200,{'Content-Type':'application/json; charset=utf-8'});
+    res.end(JSON.stringify(briefing));return;
   }
   if(req.method==='GET'&&req.url==='/api/cognition'){
     try{
