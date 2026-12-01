@@ -53,6 +53,13 @@ async function runtimeChecks(a,b){
  const secondWriter=await createJournalRuntime({client:b,stream,clock});
  time=now;
  await secondWriter.record('FORECAST',frozen(3));
+ const beforeRejectedAppend=secondWriter.head;
+ time=now+300000;
+ await assert.rejects(secondWriter.record('FORECAST',frozen(4)),/outside pre-expiry freeze window/);
+ assert.deepEqual(secondWriter.head,beforeRejectedAppend);
+ assert.equal(secondWriter.blocked,true);
+ const count=await b.query('SELECT COUNT(*) AS n FROM cash_research_events_v2 WHERE stream=$1 AND market_id=$2',[stream,frozen(4).marketId]);
+ assert.equal(Number(count.rows[0].n),0);
  await assert.rejects(journal.pendingPage(),/head changed/);
  assert.equal(journal.blocked,true);
  await assert.rejects(journal.record('FORECAST',frozen(4)),/reconcile/);
