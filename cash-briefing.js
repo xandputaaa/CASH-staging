@@ -13,7 +13,8 @@ function buildBriefing(cognition,now=Date.now()){
  const states={spot:known(input.feeds?.Spot,feeds),kalshi:known(input.feeds?.Kalshi,feeds)};
  const storage=known(input.storage,['VOLATILE_SERVER_SESSION','FILESYSTEM_JOURNAL_UNVERIFIED']);
  const capacity=known(input.auditCapacity,['AVAILABLE','NEAR_LIMIT','CAPTURE_BLOCKED']);
- const evidence=count(input.evaluationRecords),overdue=count(input.overdueOutcomes);
+ const evaluationKnown=valid&&Array.isArray(cognition.attention)&&!cognition.attention.some(x=>x?.id==='EVALUATION_UNKNOWN');
+ const evidence=evaluationKnown?count(input.evaluationRecords):null,overdue=evaluationKnown?count(input.overdueOutcomes):null;
  const collection=known(input.collection,['COLLECTING','DEGRADED','NO_ELIGIBLE_QUOTES','STALLED','NOT_STARTED']);
  const source={endpoint:'/api/cognition',observedAt:valid?cognition.generatedAt:null};
  const facts={
