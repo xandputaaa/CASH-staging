@@ -107,6 +107,9 @@
    if(entries.some(e=>e.venue===venue&&e.marketId===quote.marketId&&e.side===side)){activeQuotes[venue]=quote.marketId;renderButtons();message('Already recorded: '+venue+' '+side+' for this contract. Your existing paper position and settlement status are shown below.');return}
    const chosenStake=stake;
    if(balance<chosenStake)throw Error('Insufficient fictional paper balance');
+   // Additional paper-only gate; preserve existing stake, cash and payout logic.
+   const guard=window.CASHPaperGuardian?.assessPaperEntry({balance,entries,stake:chosenStake,marketId:quote.marketId,venue,now:Date.now()});
+   if(!guard?.allowed)throw Error('Paper Guardian: '+(guard?.reasons?.join(', ')||'risk checks unavailable'));
    const entry={id:seq++,venue,side,marketId:quote.marketId,slug:venue==='Polymarket'?quote.slug:null,
     title:String(quote.title||'BTC prediction contract').slice(0,180),endTime:quote.endTime,
     placedAt:new Date(now).toISOString(),observedAt:quote.fetchedAt,price,stake:chosenStake,
