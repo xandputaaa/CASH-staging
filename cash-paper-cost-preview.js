@@ -53,7 +53,7 @@ async function requestPaperCost({url,quoteFeed,feeFeed,clock=()=>Date.now()}={})
  if([...params.keys()].length!==names.length||!names.every(k=>params.getAll(k).length===1))return unavailable(400,'INVALID_PREVIEW_REQUEST');
  const marketId=params.get('marketId'),side=params.get('side'),stake=params.get('stake'),raw=params.get('paperBalance');
  if(!MARKET.test(marketId||'')||!['YES','NO'].includes(side)||!['2','5','10'].includes(stake)||
- !/^(?:0|[1-9][0-9]{0,4})(?:\\.[0-9]{1,4})?$/.test(raw||'')||Number(raw)>10000)return unavailable(400,'INVALID_PREVIEW_REQUEST');
+ !/^(?:0|[1-9][0-9]{0,4})(?:[.][0-9]{1,4})?$/.test(raw||'')||Number(raw)>10000)return unavailable(400,'INVALID_PREVIEW_REQUEST');
  try{
   const [quote,fees]=await Promise.all([quoteFeed(),feeFeed()]);
   // Never roll a request over to the next contract while fetching.
