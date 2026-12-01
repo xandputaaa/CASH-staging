@@ -3,6 +3,7 @@
 // authenticate evidence hashes, establish independence or promote a model.
 // Exactly one shared checkpoint per market and a predeclared evaluation window.
 const {takerPreview}=require('./kalshi-fees');
+const {pairedUncertainty}=require('./cash-arena-uncertainty');
 const ID=/^KXBTC15M-[A-Za-z0-9-]{6,70}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const NAME=/^[A-Za-z0-9_-]{1,64}$/;
@@ -66,10 +67,15 @@ function compareFrozen({rows,models,windowStart,windowEnd,asOf,slippageCents=1,f
    spent+=cost;net+=(correct?10000:0)-cost;peak=Math.max(peak,net);drawdown=Math.max(drawdown,peak-net);
   }
   const count=hits+misses;
+  const netAt=(row,side)=>side==='WAIT'?0:(side===row.winner?10000:0)-row.costs[side];
+  const uncertaintyVsPrice=pairedUncertainty({
+   expiries:cohort.map(row=>row.expiry),
+   deltas:cohort.map(row=>netAt(row,row.calls[model])-netAt(row,row.calls.BASELINE_PRICE))
+  });
   return {model,hits,misses,wait,coverage:cohort.length?count/cohort.length:null,
    accuracy:count?hits/count:null,estimatedCostUsd:spent/10000,estimatedNetUsd:net/10000,
    returnOnCost:spent?net/spent:null,maxCumulativeDrawdownUsd:drawdown/10000,
-   calibratedProbability:null};
+   calibratedProbability:null,uncertaintyVsPrice};
  });
  return {version:'CASH_ARENA_OFFLINE_V1',mode:'PAPER_RESEARCH_ONLY',
   windowStart,windowEnd,asOf,slippageCents,feeStress,totalRows:rows.length,
