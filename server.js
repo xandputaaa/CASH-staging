@@ -473,6 +473,9 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
     res.end(JSON.stringify(shadow.exportSession(),null,2));return;
   }
+  if(req.method==='GET'&&req.url==='/cash-paper-guardian.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,'cash-paper-guardian.js')));return;
+  }
   if(req.method==='GET'&&req.url==='/live-paper.js'){
     res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(livePaperScript);return;
   }
