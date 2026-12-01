@@ -27,3 +27,38 @@
  }
  render();void refresh();setInterval(()=>{render();void refresh()},15000);
 })();
+
+(function(){
+ const root=document.getElementById('v3StudioWorkbench');if(!root)return;
+ function field(name,values){
+  const label=document.createElement('label');label.textContent=name+' ';
+  const select=document.createElement('select');
+  for(const value of values){const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option)}
+  label.append(select);root.append(label);return select;
+ }
+ const model=field('Model',['SETTLEMENT_REFERENCE','MOMENTUM_V1','REVERSION_V1','VOLATILITY_V1','ENSEMBLE_V1']);
+ const regime=field('Regime',['ANY','TREND','RANGE','HIGH_VOLATILITY','MIXED']);
+ function dateField(name,value){
+  const label=document.createElement('label'),input=document.createElement('input');label.textContent=name+' (UTC ISO) ';input.type='text';input.value=value;
+  label.append(input);root.append(label);return input;
+ }
+ const now=Date.now(),start=dateField('Start',new Date(now-86400000).toISOString()),end=dateField('End',new Date(now).toISOString());
+ const button=document.createElement('button'),out=document.createElement('p');button.type='button';button.textContent='Run development report';out.setAttribute('role','status');
+ root.append(button,out);
+ button.addEventListener('click',async()=>{
+  button.disabled=true;out.textContent='Reading isolated Arena records…';
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+  try{
+   const params=new URLSearchParams({model:model.value,regime:regime.value,start:start.value,end:end.value});
+   const response=await fetch('/api/studio-report?'+params,{cache:'no-store',signal:controller.signal});
+   const result=await response.json();
+   if(!response.ok||result.status!=='DEVELOPMENT_REPORT'||result.realOrdersEnabled!==false||result.report?.realOrdersEnabled!==false){
+    out.textContent='Report unavailable: '+(typeof result.reason==='string'?result.reason:'INVALID_REPORT');return;
+   }
+   const report=result.report,m=report.base?.results?.[0];
+   if(!m||!Number.isFinite(m.estimatedNetUsd)||!Number.isFinite(report.base.commonCohort))throw Error('Invalid report');
+   out.textContent='Development only · '+report.base.commonCohort+' matched checkpoints · illustrative net $'+m.estimatedNetUsd.toFixed(4)+' · Critic: '+report.critique.status+'. '+report.critique.reason+(report.critique.proposedRule?' Review suggestion: '+report.critique.proposedRule.regime+'.':'')+' No automatic revisions or orders.';
+  }catch{out.textContent='Report unavailable. Check configuration and source records.'}
+  finally{clearTimeout(timer);button.disabled=false}
+ });
+})();
