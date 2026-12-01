@@ -19,7 +19,7 @@ function app({shared=new Map(),venueStatus='live',loadGuardian=true,failWrites=f
  const window={},ctx=vm.createContext({window,document,localStorage,fetch,Date:FakeDate,FileReader:MockFileReader,AbortController,setTimeout,clearTimeout,setInterval:()=>0,confirm:()=>true,URLSearchParams,encodeURIComponent});
  if(loadGuardian)vm.runInContext(guardianSource,ctx);
  vm.runInContext(source,ctx);
- return {run:x=>vm.runInContext(x,ctx),get:id=>document.getElementById(id),now,calls,shared,setResult:x=>{
+ return {run:x=>vm.runInContext(x,ctx),get:id=>document.getElementById(id),now,calls,shared,setFailWrites:value=>{failWrites=value},setResult:x=>{
   result=x?.status==='verified'?{
     confirmationCount:2,firstObservedAt:new Date(now.ms).toISOString(),evidenceSha256:'a'.repeat(64),
     evidenceSourceUrl:'https://external-api.kalshi.com/trade-api/v2/markets/'+ticker,
@@ -181,4 +181,27 @@ test('malformed existing storage cannot be silently replaced by a new paper entr
  assert.equal(shared.get('cash-live-paper-v1'),'{broken');
  assert.equal(a.get('lpBalance').textContent,'$100.00');
  assert.match(a.get('lpMessage').textContent,/storage requires review/);
+});
+
+test('failed settlement persistence never credits visible cash or replaces pending history',async()=>{
+ const a=app();await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ const original=a.shared.get('cash-live-paper-v1');a.now.ms+=25000;
+ a.setResult({status:'verified',winner:'YES',source:'Kalshi public market result'});
+ a.setFailWrites(true);await a.run("window.CASHLivePaper.check()");
+ assert.equal(a.shared.get('cash-live-paper-v1'),original);
+ assert.equal(a.get('lpBalance').textContent,'$95.00');
+ assert.match(a.get('lpActiveList').innerHTML,/AWAITING OFFICIAL RESULT/);
+ assert.match(a.get('lpMessage').textContent,/Settlement not saved/);
+});
+test('settlement timestamp before expiry or in future cannot credit a payout',async()=>{
+ const a=app();await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ const original=a.shared.get('cash-live-paper-v1');a.now.ms+=25000;
+ for(const settledAt of [new Date(a.now.ms-10000).toISOString(),new Date(a.now.ms+1000).toISOString()]){
+  a.setResult({status:'verified',winner:'YES',settledAt});await a.run("window.CASHLivePaper.check()");
+  assert.equal(a.shared.get('cash-live-paper-v1'),original);assert.equal(a.get('lpBalance').textContent,'$95.00');
+ }
+});
+test('failed stake selection preserves original selected amount',()=>{
+ const a=app({failWrites:true});a.run("window.CASHLivePaper.selectStake(2)");
+ assert.equal(a.get('lpStake5').className,'active');assert.match(a.get('lpMessage').textContent,/Stake change blocked/);
 });
