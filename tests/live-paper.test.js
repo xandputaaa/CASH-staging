@@ -3,13 +3,13 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const source=fs.readFileSync('live-paper.js','utf8');
 const guardianSource=fs.readFileSync('cash-paper-guardian.js','utf8');
 const ticker='KXBTC15M-26NOV160930-00',polyId='0x'+'a'.repeat(64);
-function app({shared=new Map(),venueStatus='live',loadGuardian=true}={}){
+function app({shared=new Map(),venueStatus='live',loadGuardian=true,failWrites=false}={}){
  const now={ms:Date.now()},elements=new Map(),calls=[];
  const document={hidden:false,getElementById(id){
   if(!elements.has(id))elements.set(id,{textContent:'',innerHTML:'',disabled:false,className:''});
   return elements.get(id);
  },addEventListener(){}};
- const localStorage={getItem:key=>shared.get(key)||null,setItem:(key,value)=>shared.set(key,value)};
+ const localStorage={getItem:key=>shared.get(key)||null,setItem:(key,value)=>{if(failWrites)throw Error('Storage unavailable');shared.set(key,value)}};
  class FakeDate extends Date{constructor(...args){super(...args.length?args:[now.ms])}static now(){return now.ms}}
  const quote=venue=>venue==='Kalshi'?{venue:'Kalshi',status:venueStatus,marketId:ticker,title:'BTC up in next 15 mins',endTime:new Date(now.ms+20000).toISOString(),fetchedAt:new Date(now.ms).toISOString(),yesAsk:.55,noAsk:.46}:
  {venue:'Polymarket',status:venueStatus,marketId:polyId,slug:'btc-updown-5m-'+Math.floor(now.ms/300000)*300,title:'Bitcoin Up or Down 5m',endTime:new Date(now.ms+20000).toISOString(),fetchedAt:new Date(now.ms).toISOString(),upAsk:.62,downAsk:.4};
@@ -159,4 +159,26 @@ test('Guardian blocks opposite-side entry against an existing pending contract',
  assert.equal(a.get('lpBalance').textContent,'$95.00');
  assert.match(a.get('lpMessage').textContent,/SAME_CONTRACT_ALREADY_PENDING/);
  assert.equal(JSON.parse(a.shared.get('cash-live-paper-v1')).entries.length,1);
+});
+
+test('failed storage write does not deduct paper cash or create a position',async()=>{
+ const a=app({failWrites:true});await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ assert.equal(a.get('lpBalance').textContent,'$100.00');assert.equal(a.shared.has('cash-live-paper-v1'),false);
+ assert.match(a.get('lpMessage').textContent,/No position recorded/);
+});
+test('stale tab cannot overwrite a subsequently saved paper entry',async()=>{
+ const shared=new Map(),first=app({shared}),stale=app({shared});
+ await first.run("window.CASHLivePaper.place('Kalshi','YES')");
+ const original=shared.get('cash-live-paper-v1');
+ await stale.run("window.CASHLivePaper.place('Kalshi','NO')");
+ assert.equal(shared.get('cash-live-paper-v1'),original);
+ assert.equal(stale.get('lpBalance').textContent,'$100.00');
+ assert.match(stale.get('lpMessage').textContent,/another tab/);
+});
+test('malformed existing storage cannot be silently replaced by a new paper entry',async()=>{
+ const shared=new Map([['cash-live-paper-v1','{broken']]);const a=app({shared});
+ await a.run("window.CASHLivePaper.place('Kalshi','YES')");
+ assert.equal(shared.get('cash-live-paper-v1'),'{broken');
+ assert.equal(a.get('lpBalance').textContent,'$100.00');
+ assert.match(a.get('lpMessage').textContent,/storage requires review/);
 });
