@@ -427,6 +427,10 @@ const server=http.createServer(async(req,res)=>{
        independentForecastValidation:0}));
     }return;
   }
+  if(req.method==='GET'&&req.url==='/live-intelligence.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+    res.end(fs.readFileSync(path.join(__dirname,'live-intelligence.js')));return;
+  }
   if(req.method==='GET'&&req.url==='/api/cognition'){
     try{
       const diag=createDiagnostics({spot:feed.view(),kalshi:venueFeeds.view('Kalshi'),
