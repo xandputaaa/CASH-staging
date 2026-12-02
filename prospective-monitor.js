@@ -27,6 +27,26 @@ function outcomeReason(result){
  if(result?.status==='verified')return 'EVIDENCE_REJECTED';
  return OUTCOME_REASONS[result?.reason]||'UNCONFIRMED_PUBLIC_OUTCOME';
 }
+// Preserve the existing replay semantics for both filesystem and database paths.
+function verifyProspectiveForecast(p,duplicate=false){
+    if(!p||duplicate||!supported.test(p.marketId)||
+      p.model!==NAME||!['UNVALIDATED_PROXY_MODEL','UNVALIDATED_BRTI_MODEL'].includes(p.validation)||
+      !['YES','NO',null].includes(p.side)||p.realMoneyAuthorized!==false||
+      p.calibratedProbability!==null||p.expectedValue!==null||
+      !Number.isFinite(Date.parse(p.at))||!Number.isFinite(Date.parse(p.endTime))||Date.parse(p.endTime)-Date.parse(p.at)<90000||
+      Date.parse(p.endTime)-Date.parse(p.at)>780000||
+      !Array.isArray(p.sampleWindow)||digest(p.sampleWindow)!==p.sampleWindowSha256)
+     throw Error('Prospective saved forecast invalid');
+ return true;
+}
+function verifyProspectiveOutcome(p,r){
+    if(!r||r.status!=='PENDING'||!p.evidence||
+      !hasVerifiedEvidence(p.evidence,{venue:'Kalshi',marketId:r.marketId,
+        endTime:r.endTime,targetPriceAtCapture:r.targetPrice})||
+      !['YES','NO','VOID'].includes(p.winner)||p.winner!==p.evidence.winner)
+     throw Error('Prospective saved outcome invalid');
+ return true;
+}
 function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.now(),
  maxRecords=MAX,store=null,settlementReadsPerScan=4}={}){
  if(!quotes||!spot||!results)throw Error('Missing prospective data feeds');
@@ -47,11 +67,11 @@ function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.
   readiness.checks++;
   readiness.reasons[reason]=(readiness.reasons[reason]||0)+1;
  }
- function append(type,payload){
+ async function append(type,payload){
   const body={sequence:events.length+1,type,recordedAt:clockISO(clock()),payload,
    previousHash:lastHash};
   const e={...body,hash:hash(body)};
-  if(store)store.append(e);
+  if(store)await store.append(e);
   events.push(e);lastHash=e.hash;
   return e;
  }
@@ -75,23 +95,12 @@ function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.
     throw Error('Prospective journal chain verification failed');
    const p=event.payload;
    if(event.type==='FORECAST'){
-    if(!p||ids.has(p.marketId)||!supported.test(p.marketId)||
-      p.model!==NAME||!['UNVALIDATED_PROXY_MODEL','UNVALIDATED_BRTI_MODEL'].includes(p.validation)||
-      !['YES','NO',null].includes(p.side)||p.realMoneyAuthorized!==false||
-      p.calibratedProbability!==null||p.expectedValue!==null||
-      !Number.isFinite(Date.parse(p.at))||Date.parse(p.endTime)-Date.parse(p.at)<90000||
-      Date.parse(p.endTime)-Date.parse(p.at)>780000||
-      !Array.isArray(p.sampleWindow)||digest(p.sampleWindow)!==p.sampleWindowSha256)
-     throw Error('Prospective saved forecast invalid');
+    verifyProspectiveForecast(p,Boolean(p&&ids.has(p.marketId)));
     records.push({...p,status:'PENDING',winner:null,resolvedAt:null,outcomeEvidence:null});
     ids.add(p.marketId);
    }else{
     const r=records.find(x=>x.marketId===p.marketId);
-    if(!r||r.status!=='PENDING'||!p.evidence||
-      !hasVerifiedEvidence(p.evidence,{venue:'Kalshi',marketId:r.marketId,
-        endTime:r.endTime,targetPriceAtCapture:r.targetPrice})||
-      !['YES','NO','VOID'].includes(p.winner)||p.winner!==p.evidence.winner)
-     throw Error('Prospective saved outcome invalid');
+    verifyProspectiveOutcome(p,r);
     r.winner=p.winner;r.resolvedAt=p.evidence.checkedAt;
     r.lastOutcomeReason='OFFICIAL_RESULT_ACCEPTED';
     r.outcomeEvidence=p.evidence;
@@ -143,7 +152,7 @@ function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.
      if(p.marketId&&(p.state==='PROVISIONAL_DIRECTION'||
        p.reason==='EDGE_UNCLEAR_VS_VOLATILITY')){
       const frozen={...p};
-      append('FORECAST',frozen);
+      await append('FORECAST',frozen);
       records.push({...frozen,status:'PENDING',winner:null,resolvedAt:null,outcomeEvidence:null,
         lastOutcomeReason:'NOT_CHECKED_YET',lastOutcomeCheckAt:null,outcomeAttempts:0});
       ids.add(market);created++;if(!p.side)recordedWait++;
@@ -188,7 +197,7 @@ function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.
       continue;
      }
      try{
-      append('OUTCOME',{marketId:record.marketId,winner:result.winner,evidence:result});
+      await append('OUTCOME',{marketId:record.marketId,winner:result.winner,evidence:result});
       record.lastOutcomeReason='OFFICIAL_RESULT_ACCEPTED';
       record.winner=result.winner;record.resolvedAt=result.checkedAt;
       record.outcomeEvidence=result;
@@ -309,4 +318,4 @@ function createProspectiveMonitor({quotes,spot,results,brti=null,clock=()=>Date.
  }
  return {scan,snapshot,exportSession};
 }
-module.exports={createProspectiveMonitor};
+module.exports={createProspectiveMonitor,verifyProspectiveForecast,verifyProspectiveOutcome};

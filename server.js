@@ -42,7 +42,10 @@ const cashV3Js=fs.readFileSync('cash-v3.js');
 const manualCallsScript=fs.readFileSync('manual-calls-ui.js');
 const manualAssistScript=fs.readFileSync('manual-assist-ui.js');
 const {createKalshiFeeFeed}=require('./kalshi-fees');
+const {requestPaperCost}=require('./cash-paper-cost-preview');
 const {assessCognition}=require('./cash-cognition');
+const {buildBriefing}=require('./cash-briefing');
+const {requestStudio}=require('./cash-studio-api');
 const {createDiagnostics}=require('./diagnostics');
 const {createProspectiveMonitor}=require('./prospective-monitor');
 const {createLateCheckpointMonitor}=require('./late-checkpoint-monitor');
@@ -414,6 +417,11 @@ const server=http.createServer(async(req,res)=>{
       res.end(JSON.stringify({mode:'MANUAL_INFORMATION_ONLY',status:'BLOCKED',blockers:['FEED_UNAVAILABLE'],realOrdersEnabled:false,executionAuthorized:false}));
     }return;
   }
+  if(req.method==='GET'&&(req.url==='/api/paper-cost-preview'||req.url?.startsWith('/api/paper-cost-preview?'))){
+    const result=await requestPaperCost({url:req.url,quoteFeed:()=>venueFeeds.query('Kalshi'),feeFeed:()=>kalshiFeeFeed.query()});
+    res.writeHead(result.status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+    res.end(JSON.stringify(result.body));return;
+  }
   if(req.method==='GET'&&req.url==='/api/kalshi15'){
     try{
       const [quote,fees]=await Promise.all([venueFeeds.query('Kalshi'),kalshiFeeFeed.query()]);
@@ -426,6 +434,30 @@ const server=http.createServer(async(req,res)=>{
        displayState:'NO_CALL',realTradingAuthorized:false,automaticOrdersEnabled:false,
        independentForecastValidation:0}));
     }return;
+  }
+  if(req.method==='GET'&&req.url==='/live-intelligence.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+    res.end(fs.readFileSync(path.join(__dirname,'live-intelligence.js')));return;
+  }
+  if(req.method==='GET'&&req.url==='/cash-research-briefing-ui.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+    res.end(fs.readFileSync(path.join(__dirname,'cash-research-briefing-ui.js')));return;
+  }
+  if(req.method==='GET'&&(req.url==='/api/studio-report'||req.url?.startsWith('/api/studio-report?'))){
+    const result=requestStudio({url:req.url,directory:process.env.CASH_ARENA_READ_DIR,
+      legacyDirectories:[process.env.CASH_AUDIT_DIR,process.env.CASH_ARCHIVE_DIR]});
+    res.writeHead(result.status,{'Content-Type':'application/json; charset=utf-8'});
+    res.end(JSON.stringify(result.body));return;
+  }
+  if(req.method==='GET'&&req.url==='/api/research-briefing'){
+    let briefing;
+    try{
+      const diagnostics=createDiagnostics({spot:feed.view(),kalshi:venueFeeds.view('Kalshi'),
+        polymarket:venueFeeds.view('Polymarket'),shadow:shadow.snapshot()});
+      briefing=buildBriefing(assessCognition({diagnostics,evaluation:shadow.evaluation()}));
+    }catch{briefing=buildBriefing(null)}
+    res.writeHead(briefing.status==='UNAVAILABLE'?503:200,{'Content-Type':'application/json; charset=utf-8'});
+    res.end(JSON.stringify(briefing));return;
   }
   if(req.method==='GET'&&req.url==='/api/cognition'){
     try{
@@ -472,6 +504,9 @@ const server=http.createServer(async(req,res)=>{
     res.setHeader('Content-Disposition','attachment; filename="CASH-shadow-session-not-verified.json"');
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
     res.end(JSON.stringify(shadow.exportSession(),null,2));return;
+  }
+  if(req.method==='GET'&&req.url==='/cash-paper-guardian.js'){
+    res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,'cash-paper-guardian.js')));return;
   }
   if(req.method==='GET'&&req.url==='/live-paper.js'){
     res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});res.end(livePaperScript);return;

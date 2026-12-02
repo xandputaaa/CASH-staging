@@ -1,0 +1,28 @@
+name: CASH disposable release browser smoke
+on:
+  pull_request:
+    paths:
+      - 'server.js'
+      - 'index.html'
+      - 'cash-*.js'
+      - 'tests/cash-release-browser.smoke.js'
+      - '.github/workflows/cash-release-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser test dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+      - name: Install disposable Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check desktop and mobile release UI on loopback
+        env:
+          CASH_DISPOSABLE_BROWSER_TEST: '1'
+        run: node tests/cash-release-browser.smoke.js

@@ -4,12 +4,23 @@
  const KEY='cash-live-paper-v1',LIMIT=150;
  const $=id=>document.getElementById(id);
  if(!$('lpBalance'))return;
- let balance=100,stake=5,seq=1,entries=[],busy=false,checking=false;const activeQuotes={Kalshi:null,Polymarket:null};
+ let balance=100,stake=5,seq=1,entries=[],busy=false,checking=false,lastSavedRaw=null,storageHealthy=true;const activeQuotes={Kalshi:null,Polymarket:null};
  const money=n=>'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
  const cents=n=>(n*100).toFixed(1)+'¢';
  const escapeHtml=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function message(str){$('lpMessage').textContent=str}
- function save(){try{localStorage.setItem(KEY,JSON.stringify({version:1,balance,stake,seq,entries}))}catch{message('Browser storage unavailable. Export your paper journal to preserve it.')}}
+ function persistSnapshot(snapshot){
+  if(!storageHealthy)throw Error('Paper storage requires review; export and reload before changing records');
+  try{
+   if(localStorage.getItem(KEY)!==lastSavedRaw)throw Error('Paper journal changed in another tab; reload before changing records');
+   const raw=JSON.stringify(snapshot);
+   localStorage.setItem(KEY,raw);lastSavedRaw=raw;
+  }catch(error){storageHealthy=false;throw error}
+ }
+ function save(){
+  try{persistSnapshot({version:1,balance,stake,seq,entries});return true}
+  catch{message('Paper journal storage conflict or unavailable. Export your current journal and reload before changing records.');return false}
+ }
  function goodEntry(x){
   return x&&Number.isInteger(x.id)&&x.id>0&&['Kalshi','Polymarket'].includes(x.venue)
    &&typeof x.marketId==='string'&&x.marketId.length>=6&&x.marketId.length<=100
@@ -29,12 +40,14 @@
  }
  function restore(){
   try{
-   const s=JSON.parse(localStorage.getItem(KEY));
+   lastSavedRaw=localStorage.getItem(KEY);
+   if(lastSavedRaw===null)return;
+   const s=JSON.parse(lastSavedRaw);
    if(!s||s.version!==1||!Number.isFinite(s.balance)||s.balance<0||s.balance>1000000
     ||![2,5,10].includes(s.stake)||!Number.isInteger(s.seq)||s.seq<1
-    ||!Array.isArray(s.entries)||s.entries.length>LIMIT||!s.entries.every(goodEntry))return;
+    ||!Array.isArray(s.entries)||s.entries.length>LIMIT||!s.entries.every(goodEntry)){storageHealthy=false;return}
    balance=s.balance;stake=s.stake;seq=s.seq;entries=s.entries;
-  }catch{}
+  }catch{storageHealthy=false}
  }
  function renderButtons(){
   const options=[['Kalshi','YES','lpKalshiYes'],['Kalshi','NO','lpKalshiNo'],['Polymarket','UP','lpPolyUp'],['Polymarket','DOWN','lpPolyDown']];
@@ -81,7 +94,12 @@
   $('lpSync').disabled=checking||!pending;
   $('lpSync').textContent=checking?'Checking official results…':'Check official results';
  }
- function selectStake(n){if(![2,5,10].includes(n))return;stake=n;save();render()}
+ function selectStake(n){
+  if(busy||checking||![2,5,10].includes(n))return;
+  try{persistSnapshot({version:1,balance,stake:n,seq,entries})}
+  catch{message('Stake change blocked: paper storage requires review.');return}
+  stake=n;render();
+ }
  function validId(venue,id,slug){
   return venue==='Kalshi'?/^KXBTC15M-[A-Za-z0-9-]{6,70}$/.test(id):
    /^0x[0-9a-fA-F]{64}$/.test(id)&&/^btc-updown-5m-\d{9,12}$/.test(slug);
@@ -92,7 +110,7 @@
   finally{clearTimeout(timer)}
  }
  async function place(venue,side){
-  if(busy)return;
+  if(busy||checking)return;
   if(venue==='Kalshi'&&!['YES','NO'].includes(side)||venue==='Polymarket'&&!['UP','DOWN'].includes(side)){message('Invalid paper market selection');return}
   if(balance<stake){message('Insufficient fictional paper balance.');return}
   if(entries.length>=LIMIT){message('Journal capacity reached. Export your journal before a new session.');return}
@@ -107,21 +125,33 @@
    if(entries.some(e=>e.venue===venue&&e.marketId===quote.marketId&&e.side===side)){activeQuotes[venue]=quote.marketId;renderButtons();message('Already recorded: '+venue+' '+side+' for this contract. Your existing paper position and settlement status are shown below.');return}
    const chosenStake=stake;
    if(balance<chosenStake)throw Error('Insufficient fictional paper balance');
-   const entry={id:seq++,venue,side,marketId:quote.marketId,slug:venue==='Polymarket'?quote.slug:null,
+   // Additional paper-only gate; preserve existing stake, cash and payout logic.
+   const guard=window.CASHPaperGuardian?.assessPaperEntry({balance,entries,stake:chosenStake,marketId:quote.marketId,venue,now:Date.now()});
+   if(!guard?.allowed)throw Error('Paper Guardian: '+(guard?.reasons?.join(', ')||'risk checks unavailable'));
+   const entry={id:seq,venue,side,marketId:quote.marketId,slug:venue==='Polymarket'?quote.slug:null,
     title:String(quote.title||'BTC prediction contract').slice(0,180),endTime:quote.endTime,
     placedAt:new Date(now).toISOString(),observedAt:quote.fetchedAt,price,stake:chosenStake,
     units:chosenStake/price,status:'PENDING',payout:null,net:null,settledAt:null,resultSource:null};
-   entries.unshift(entry);activeQuotes[venue]=quote.marketId;balance=Math.max(0,balance-chosenStake);save();render();
+   // Persist the proposed entry before touching the visible wallet.
+   // The comparison detects stale tabs, but localStorage is not an atomic cross-tab lock.
+   const nextEntries=[entry,...entries],nextBalance=Math.max(0,balance-chosenStake);
+   persistSnapshot({version:1,balance:nextBalance,stake,seq:seq+1,entries:nextEntries});
+   entries=nextEntries;seq++;activeQuotes[venue]=quote.marketId;balance=nextBalance;render();
    message('Paper '+side+' saved at observed '+cents(price)+' ask. Awaiting an official resolution. Fees and slippage are NOT included.');
   }catch(e){message('No position recorded: '+(e&&e.message?e.message:'Quote unavailable'))}
   finally{busy=false;renderButtons()}
  }
  async function check(){
-  if(checking)return;
+  if(checking||busy)return;
   const waiting=entries.filter(e=>e.status==='PENDING'&&Date.parse(e.endTime)<=Date.now()).slice(0,6);
   if(!waiting.length){message('No expired pending contracts to verify yet. Open positions remain pending.');return}
   checking=true;render();let verified=0;
-  for(const e of waiting){
+  // Stage results off the live wallet. Failed persistence must not credit
+  // a payout or mark an entry settled in memory.
+  const staged=entries.map(e=>({...e}));let stagedBalance=balance;
+  for(const original of waiting){
+   const e=staged.find(item=>item.id===original.id);
+   if(!e||e.status!=='PENDING')continue;
    try{
     const qs=new URLSearchParams({venue:e.venue,marketId:e.marketId});
     if(e.venue==='Polymarket')qs.set('slug',e.slug);
@@ -130,17 +160,25 @@
       ||outcome.confirmationCount!==2||!(/^[0-9a-f]{64}$/).test(outcome.evidenceSha256||'')
       ||!outcome.evidenceSnapshot||!outcome.evidenceSourceUrl)continue;
     if(![e.venue==='Kalshi'?'YES':'UP',e.venue==='Kalshi'?'NO':'DOWN','VOID'].includes(outcome.winner))continue;
+    const settledAt=outcome.settledAt||outcome.checkedAt;
+    const settledMs=Date.parse(settledAt);
+    if(!Number.isFinite(settledMs)||settledMs<Date.parse(e.endTime)||settledMs>Date.now())continue;
     e.status=outcome.winner==='VOID'?'VOID':outcome.winner===e.side?'WON':'LOST';
     e.payout=e.status==='VOID'?e.stake:e.status==='WON'?e.units:0;
-    e.net=e.payout-e.stake;e.settledAt=outcome.settledAt||outcome.checkedAt;
+    e.net=e.payout-e.stake;e.settledAt=settledAt;
     e.resultSource=outcome.source;
     e.resultEvidence={confirmationCount:2,firstObservedAt:outcome.firstObservedAt,
       evidenceSha256:outcome.evidenceSha256,evidenceSourceUrl:outcome.evidenceSourceUrl,
       evidenceSnapshot:outcome.evidenceSnapshot};
-    balance+=e.payout;verified++;
+    stagedBalance+=e.payout;verified++;
    }catch{} // Never infer a win/loss from the clock, spot price, or missing data.
   }
-  checking=false;save();render();
+  if(verified){
+   try{persistSnapshot({version:1,balance:stagedBalance,stake,seq,entries:staged})}
+   catch{checking=false;render();message('Settlement not saved: paper journal storage conflict or unavailable. Reload and recheck official results.');return}
+   entries=staged;balance=stagedBalance;
+  }
+  checking=false;render();
   message(verified?verified+' paper outcome(s) matched two public finalized result checks. Earnings exclude fees and slippage.':'No two-check confirmed market results yet; pending positions were not changed.');
  }
  function exportJournal(){
@@ -164,9 +202,10 @@
      ||![2,5,10].includes(v.stake)||!Array.isArray(v.entries)
      ||v.entries.length>LIMIT||!v.entries.every(goodEntry))throw Error('Invalid CASH live paper backup');
     if(!confirm('Replace your LIVE-QUOTE paper journal with this imported file? Export the current journal first.'))return;
-    entries=v.entries.map(x=>({...x}));
-    balance=v.balance;stake=v.stake;seq=1+entries.reduce((n,x)=>Math.max(n,x.id),0);
-    save();render();message('Local live-quote paper journal restored. These records are not server-verified and do not count toward prospective validation.');
+    if(busy||checking)throw Error('Paper operation in progress');
+    const nextEntries=v.entries.map(x=>({...x})),nextSeq=1+nextEntries.reduce((n,x)=>Math.max(n,x.id),0);
+    persistSnapshot({version:1,balance:v.balance,stake:v.stake,seq:nextSeq,entries:nextEntries});
+    entries=nextEntries;balance=v.balance;stake=v.stake;seq=nextSeq;render();message('Local live-quote paper journal restored. These records are not server-verified and do not count toward prospective validation.');
    }catch(e){message('Import rejected: '+e.message)}
   };
   reader.onerror=()=>message('Could not read the journal backup');
@@ -174,7 +213,9 @@
  }
  function resetJournal(){
   if(!confirm('Permanently clear the local LIVE-QUOTE paper journal and reset its paper balance to $100? Export JSON first. This will erase any pending positions and their history.'))return;
-  balance=100;stake=5;seq=1;entries=[];save();render();message('Live-quote paper journal reset. Previously exported files are unaffected.');
+  if(busy||checking){message('Paper operation in progress');return}
+  try{persistSnapshot({version:1,balance:100,stake:5,seq:1,entries:[]})}catch{message('Reset blocked: paper storage requires review.');return}
+  balance=100;stake=5;seq=1;entries=[];render();message('Live-quote paper journal reset. Previously exported files are unaffected.');
  }
  restore();render();
  if(entries.some(e=>e.status==='PENDING'&&Date.parse(e.endTime)<=Date.now()))check();
