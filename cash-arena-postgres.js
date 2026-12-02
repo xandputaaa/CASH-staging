@@ -60,7 +60,7 @@ function createArenaPostgres({client,clock=()=>Date.now()}={}){
     // Adapter locks the day and compares its actual head before this check.
     // The full proposed chain was validated above; stale writers fail closed.
     if(candidate.hash!==event.hash)return false;
-    if(type==='FORECAST')return prior.length===0;
+    if(type==='FORECAST'){const current=clock();return prior.length===0&&Number.isFinite(current)&&current>=now&&current-ts(p.at)<=5000&&current<ts(p.endTime)}
     const previous=prior.find(x=>x.event_type==='FORECAST');
     const f=state.records.get(p.marketId)?.forecast;
     return Boolean(previous&&f&&JSON.stringify(JSON.parse(previous.original_event).payload)===JSON.stringify(f)&&validOutcome(f,p,now));
@@ -88,17 +88,19 @@ function createArenaPostgres({client,clock=()=>Date.now()}={}){
     return {forecasts,next:rows.length?rows.at(-1).market_id:''};
    });
   },
-  readWindow({windowStart,windowEnd}={}){
+  readWindow({windowStart,windowEnd,asOf=new Date(clock()).toISOString()}={}){
    return exclusive(async()=>{
-    const a=ts(windowStart),b=ts(windowEnd);
-    if(!Number.isFinite(a)||!Number.isFinite(b)||a>=b||b-a>7*86400000||b>clock())throw Error('Invalid Arena report window');
+    const a=ts(windowStart),b=ts(windowEnd),cut=ts(asOf);
+    if(!Number.isFinite(a)||!Number.isFinite(b)||a>=b||b-a>7*86400000||!Number.isFinite(cut)||b>cut||cut>clock())throw Error('Invalid Arena report window');
     const records=new Map();
     for(let day=Math.floor(a/86400000)*86400000;day<b;day+=86400000){
      const state=await readDay(streamFor(new Date(day).toISOString()));
+     const captured=new Map(),settled=new Map();
+     for(const e of state.events)(e.type==='FORECAST'?captured:settled).set(e.payload.marketId,ts(e.recordedAt));
      for(const [id,r] of state.records){
-      if(ts(r.forecast.at)>=a&&ts(r.forecast.endTime)<b){
+      if(ts(r.forecast.at)>=a&&ts(r.forecast.endTime)<b&&captured.get(id)<=cut){
        if(records.has(id))throw Error('Cross-day duplicate Arena market');
-       records.set(id,structuredClone(r));
+       records.set(id,structuredClone({forecast:r.forecast,outcome:settled.get(id)<=cut?r.outcome:null}));
       }
      }
     }
