@@ -40,7 +40,7 @@ function createSqlArenaRunner({journal,quoteFeed,spotFeed,feeFeed,resultFeed,clo
  return {tick};
 }
 async function sqlReport(journal,{windowStart,windowEnd,asOf}){
- const state=await journal.readWindow({windowStart,windowEnd});
+ const state=await journal.readWindow({windowStart,windowEnd,asOf});
  const rows=[...state.records.values()].map(({forecast:f,outcome:o})=>({...f,
   winner:o&&time(o.checkedAt)<=time(asOf)?o.winner:null,settledAt:o?.checkedAt||null,outcomeSha256:o?.evidenceSha256||null}));
  return compareFrozen({rows,models:MODELS,windowStart,windowEnd,asOf});
