@@ -77,7 +77,9 @@ function createArenaPostgres({client,clock=()=>Date.now()}={}){
     if(!Number.isInteger(limit)||limit<1||limit>8||typeof after!=='string'||after.length>100||!Number.isFinite(now))throw Error('Invalid pending request');
     // Use market-id keyset, not a growing offset. Validate each selected
     // day in full before returning any forecast. No future captures selected.
-    const {rows}=await client.query("SELECT f.stream,f.market_id FROM cash_research_events_v2 f WHERE f.lane_model='arena:v1' AND f.event_type='FORECAST' AND f.market_id>$1 AND NOT EXISTS (SELECT 1 FROM cash_research_events_v2 o WHERE o.lane_model=f.lane_model AND o.market_id=f.market_id AND o.event_type='OUTCOME') ORDER BY f.market_id LIMIT $2",[after,limit]);
+    const page=cursor=>client.query("SELECT f.stream,f.market_id FROM cash_research_events_v2 f WHERE f.lane_model='arena:v1' AND f.event_type='FORECAST' AND f.market_id>$1 AND NOT EXISTS (SELECT 1 FROM cash_research_events_v2 o WHERE o.lane_model=f.lane_model AND o.market_id=f.market_id AND o.event_type='OUTCOME') ORDER BY f.market_id LIMIT $2",[cursor,limit]);
+    let {rows}=await page(after);
+    if(!rows.length&&after)({rows}=await page(''));
     const cache=new Map(),forecasts=[];
     for(const r of rows){
      if(!cache.has(r.stream))cache.set(r.stream,await readDay(r.stream));
