@@ -15,12 +15,12 @@
   const capacity=valid?known(input.auditCapacity,['AVAILABLE','NEAR_LIMIT','CAPTURE_BLOCKED']):'UNKNOWN';
   const monitor=valid?known(input.monitor,['ACTIVE','STALE','STARTING']):'UNKNOWN';
   const count=valid&&Number.isSafeInteger(input.evaluationRecords)&&input.evaluationRecords>=0?input.evaluationRecords:null;
-  const ready=valid&&spot==='LIVE'&&kalshi==='LIVE'&&collection==='COLLECTING'&&monitor==='ACTIVE';
+  const ready=valid&&spot==='LIVE'&&kalshi==='LIVE'&&collection==='COLLECTING'&&monitor==='ACTIVE'&&['AVAILABLE','NEAR_LIMIT'].includes(capacity);
   const module=(name,state,detail)=>({name,state,detail});
   return {version:'CASH_LIVE_INTELLIGENCE_V1',sourceAt:valid?report.generatedAt:null,signal:'WAIT',realOrdersEnabled:false,
    modules:[
     module('Scout',kalshi==='LIVE'?'OBSERVED':kalshi,'Kalshi feed: '+kalshi+'; spot reference: '+spot),
-    module('Filter',ready?'OBSERVING':valid?'BLOCKED':'UNKNOWN','Scanner: '+monitor+'; collection: '+collection+'; freshness only, not full trade validation.'),
+    module('Filter',ready?'OBSERVING':valid?'BLOCKED':'UNKNOWN','Scanner: '+monitor+'; collection: '+collection+'; audit capacity: '+capacity+'; freshness and capture only, not full trade validation.'),
     module('Analyst','UNVALIDATED',count===null?'Experimental evaluation unavailable.':'Experimental scored observations: '+count+'. No calibrated settlement probability.'),
     module('Strategist','RESEARCH ONLY','No validated adaptive strategy selection or model agreement established.'),
     module('Guardian','BLOCKED','Independent validation and executable net edge are not established.'),
