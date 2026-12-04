@@ -32,3 +32,17 @@ test('unknown enum and invalid count cannot produce fabricated evidence',()=>{
  assert.equal(byName(out,'Scout').state,'UNKNOWN');
  assert.match(byName(out,'Analyst').detail,/unavailable/);
 });
+
+test('healthy feeds cannot hide blocked or unknown capture capacity',()=>{
+ for(const capacity of ['CAPTURE_BLOCKED','UNKNOWN',undefined]){
+  const report=sample();report.inputs.auditCapacity=capacity;
+  const out=buildLiveIntelligence(report,now);
+  assert.equal(byName(out,'Filter').state,'BLOCKED');
+  assert.match(byName(out,'Filter').detail,/audit capacity:/);
+  assert.equal(out.signal,'WAIT');assert.equal(out.realOrdersEnabled,false);
+ }
+ const report=sample();report.inputs.auditCapacity='NEAR_LIMIT';
+ const out=buildLiveIntelligence(report,now);
+ assert.equal(byName(out,'Filter').state,'OBSERVING');
+ assert.equal(byName(out,'Logger').state,'NEAR_LIMIT');
+});
