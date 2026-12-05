@@ -22,22 +22,16 @@ const freezeKeys=['marketId','model','referenceModel','sourceType','indexSourceT
  'feeScheduleAtFreeze','validation','realMoneyAuthorized','calibratedProbability','expectedValue'];
 const outcomeKeys=['marketId','winner','checkedAt','firstObservedAt','evidenceSha256',
  'evidenceSourceUrl','confirmationCount','numericRuleStatus','evidenceSnapshot'];
-function verifyLateCheckpointChain(events,{maxEvents=MAX_EVENTS}={}){
- if(!Array.isArray(events)||events.length>maxEvents||maxEvents>MAX_EVENTS)
-  throw Error('Late journal event capacity exceeded');
- let prev='GENESIS',forecasts=0,outcomes=0;
- const records=new Map();
- for(const [i,e] of events.entries()){
-  if(!e||!keys(e,['sequence','recordedAt','type','payload','previousHash','hash'])||
-   e.sequence!==i+1||e.previousHash!==prev||!HASH.test(e.hash||'')||
+// Shared payload rules for bounded PostgreSQL replay and legacy full-chain replay.
+// Structural chain identity is independently checked by each caller.
+function verifyLateEventSemantics(e,r=null){
+ if(!e||!keys(e,['sequence','recordedAt','type','payload','previousHash','hash'])||
    !['FORECAST','OUTCOME'].includes(e.type)||!Number.isFinite(time(e.recordedAt)))
-   throw Error('Late replay event identity invalid at '+(i+1));
-  const {hash:given,...body}=e;
-  if(hash(body)!==given)throw Error('Late replay event hash mismatch');
-  const p=e.payload;
-  if(e.type==='FORECAST'){
-   if(!keys(p,freezeKeys)||p.model!==MODEL||
-     !MARKET.test(p.marketId||'')||records.has(p.marketId)||
+  throw Error('Late replay event identity invalid');
+ const p=e.payload;
+ if(e.type==='FORECAST'){
+   if(r||!keys(p,freezeKeys)||p.model!==MODEL||
+     !MARKET.test(p.marketId||'')||
      !['YES','NO',null].includes(p.side)||
      !['SINGLE_EXCHANGE_PROXY','OFFICIAL_BRTI_LIVE'].includes(p.sourceType)||
      p.indexSourceType!==p.sourceType||
@@ -52,10 +46,7 @@ function verifyLateCheckpointChain(events,{maxEvents=MAX_EVENTS}={}){
      !Number.isFinite(p.officialStrikeAtFreeze)||
      p.strikeTypeAtFreeze!=='greater_or_equal')
     throw Error('Late replay forecast source or timing invalid');
-   records.set(p.marketId,{forecast:p,outcome:null,forecastEvent:e});
-   forecasts++;
-  }else{
-   const r=records.get(p?.marketId);
+ }else{
    if(!r||r.outcome||!keys(p,outcomeKeys)||
      !['YES','NO','VOID'].includes(p.winner)||
      p.confirmationCount!==2||
@@ -78,13 +69,37 @@ function verifyLateCheckpointChain(events,{maxEvents=MAX_EVENTS}={}){
        hash(p.evidenceSnapshot)!==p.evidenceSha256)
       throw Error('Late replay official numeric settlement inconsistent');
    }
-   r.outcome=p;outcomes++;
-  }
+ }
+ return true;
+}
+function verifyLateCheckpointSemantics(events){
+ if(!Array.isArray(events))throw Error('Late journal events must be an array');
+ let prev='GENESIS',forecasts=0,outcomes=0;
+ const records=new Map();
+ for(const [i,e] of events.entries()){
+  if(!e||!keys(e,['sequence','recordedAt','type','payload','previousHash','hash'])||
+   e.sequence!==i+1||e.previousHash!==prev||!HASH.test(e.hash||'')||
+   !['FORECAST','OUTCOME'].includes(e.type)||!Number.isFinite(time(e.recordedAt)))
+   throw Error('Late replay event identity invalid at '+(i+1));
+  const {hash:given,...body}=e;
+  if(hash(body)!==given)throw Error('Late replay event hash mismatch');
+  const p=e.payload,r=records.get(p?.marketId);
+  verifyLateEventSemantics(e,r);
+  if(e.type==='FORECAST'){
+   records.set(p.marketId,{forecast:p,outcome:null,forecastEvent:e});
+   forecasts++;
+  }else{r.outcome=p;outcomes++;}
   prev=e.hash;
  }
- if(forecasts>Math.floor(maxEvents/2)||outcomes>forecasts)
-  throw Error('Late replay reserved event capacity exceeded');
+ if(outcomes>forecasts)throw Error('Late replay outcome count invalid');
  return {headHash:prev,forecasts,outcomes,records};
+}
+function verifyLateCheckpointChain(events,{maxEvents=MAX_EVENTS}={}){
+ if(!Array.isArray(events)||events.length>maxEvents||maxEvents>MAX_EVENTS)
+  throw Error('Late journal event capacity exceeded');
+ const result=verifyLateCheckpointSemantics(events);
+ if(result.forecasts>Math.floor(maxEvents/2))throw Error('Late replay reserved event capacity exceeded');
+ return result;
 }
 function createLateCheckpointStore({directory=process.env.CASH_AUDIT_DIR}={}){
  if(!directory)return {
@@ -193,4 +208,4 @@ function createLateCheckpointStore({directory=process.env.CASH_AUDIT_DIR}={}){
   priorCompletedSegments:prior.completedSegments,
   append};
 }
-module.exports={createLateCheckpointStore,verifyLateCheckpointChain,MAX_EVENTS};
+module.exports={createLateCheckpointStore,verifyLateCheckpointChain,verifyLateCheckpointSemantics,verifyLateEventSemantics,MAX_EVENTS};
