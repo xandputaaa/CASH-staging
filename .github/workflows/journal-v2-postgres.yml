@@ -1,9 +1,7 @@
 name: Journal V2 PostgreSQL integration
 on:
+  # Run for every PR: journal integration also depends on runtime and test files.
   pull_request:
-    paths:
-      - 'research-journal-v2*'
-      - '.github/workflows/journal-v2-postgres.yml'
 permissions:
   contents: read
 jobs:
